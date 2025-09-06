@@ -1,0 +1,4306 @@
+import React from 'react';
+import { initializeApp } from 'firebase/app';
+import {
+getAuth,
+onAuthStateChanged,
+createUserWithEmailAndPassword,
+signInWithEmailAndPassword,
+signOut,
+updateProfile
+} from 'firebase/auth';
+import {
+getFirestore,
+doc,
+setDoc,
+getDoc,
+collection,
+addDoc,
+query,
+where,
+onSnapshot,
+Timestamp,
+updateDoc,
+deleteDoc,
+getDocs,
+writeBatch,
+deleteField,
+arrayUnion
+} from 'firebase/firestore';
+import {
+getStorage,
+ref,
+uploadBytes,
+getDownloadURL,
+deleteObject
+} from 'firebase/storage';
+import {
+User, Lock, Mail, X, Calendar, Clock, Stethoscope, Users, PlusCircle, Trash2,
+Edit, UserPlus, BarChart as BarChartIcon, ClipboardList, LogOut, LogIn, Home, Briefcase,
+HeartPulse, Menu as MenuIcon, ArrowLeft, Building, FlaskConical, Pill, ImageIcon,
+Phone, MapPin, Facebook, MessageSquare, Save, MoreVertical, Search, UploadCloud,
+FileText, ShieldCheck, LifeBuoy, Sun, Loader2, DollarSign, Package, Tag, Box, List,
+Type, Image as ImageIconLucide, Cake, TrendingUp, AlertTriangle, CreditCard, QrCode, Building2, Users2, Download, Target
+} from 'lucide-react';
+import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip, Legend, BarChart, Bar, CartesianGrid, YAxis, XAxis, LineChart, Line } from 'recharts';
+
+// --- KONFIGURASI FIREBASE ---
+const firebaseConfig = {
+apiKey: "AIzaSyA84VAbum2z9b-sqr0twFXWV0JSd9QofYA",
+authDomain: "sibiomasi-bf0b4.firebaseapp.com",
+projectId: "sibiomasi-bf0b4",
+storageBucket: "sibiomasi-bf0b4.appspot.com",
+messagingSenderId: "1048556092969",
+appId: "1:1048556092969:web:0892c47b7d0752b862a638"
+};
+
+// --- Inisialisasi Firebase ---
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+const storage = getStorage(app);
+
+// --- FUNGSI SEEDER DATA AWAL (DIJALANKAN SEKALI) ---
+const seedInitialData = async () => {
+// Memeriksa apakah data sudah ada
+const branchesRef = collection(db, 'branches');
+const branchesSnapshot = await getDocs(branchesRef);
+if (branchesSnapshot.empty) {
+console.log('Menambahkan data awal...');
+const batch = writeBatch(db);
+
+// Tambah cabang
+const denpasarRef = doc(db, 'branches', 'denpasar');
+batch.set(denpasarRef, { name: 'Klinik Sehat Denpasar', address: 'Jl. Raya Puputan, Denpasar', phone: '0811-2345-6789', adminEmail: 'admin.denpasar@kliniksehat.com', adminName: 'Admin Denpasar' });
+const ubudRef = doc(db, 'branches', 'ubud');
+batch.set(ubudRef, { name: 'Klinik Sehat Ubud', address: 'Jl. Raya Ubud, Gianyar', phone: '0812-3456-7890', adminEmail: 'admin.ubud@kliniksehat.com', adminName: 'Admin Ubud' });
+
+// Tambah Super Admin user placeholder
+const superAdminUserRef = doc(db, "users", "super-admin-uid");
+batch.set(superAdminUserRef, { uid: "super-admin-uid", name: "Super Admin", email: "super.admin@kliniksehat.com", role: 'admin', createdAt: Timestamp.now() });
+
+await batch.commit();
+console.log('Data awal berhasil ditambahkan!');
+}
+};
+
+// --- FUNGSI BANTUAN ---
+const addAuditLog = async (action, details, branchId = 'unknown') => {
+try {
+const user = auth.currentUser;
+if (user) {
+const userDoc = await getDoc(doc(db, "users", user.uid));
+const userData = userDoc.exists() ? userDoc.data() : { name: user.email, role: 'unknown' };
+const logData = {
+user: userData.name || userData.email || user.uid,
+action,
+details,
+branchId: userData.branchId || branchId, // Gunakan branchId dari userData jika ada
+timestamp: Timestamp.now()
+};
+await addDoc(collection(db, 'auditLogs'), logData);
+}
+} catch (error) {
+console.error("Gagal menambahkan log audit:", error);
+}
+};
+
+// --- KOMPONEN UI KECIL ---
+const StatCard = ({ icon, title, value, color }) => (
+<div className={`bg-white p-6 rounded-xl border-l-4 ${color} flex items-center gap-4 shadow-lg hover:shadow-xl transition-shadow duration-300`}>
+{icon}
+<div>
+<p className="text-slate-500 text-sm font-medium">{title}</p>
+<p className="text-3xl font-bold text-slate-800">{value}</p>
+</div>
+</div>
+);
+
+const Modal = ({ children, isOpen, onClose, title, size = 'md' }) => {
+if (!isOpen) return null;
+const sizeClass = size === 'lg' ? 'max-w-2xl' : 'max-w-md';
+return (
+<div className="fixed inset-0 bg-black bg-opacity-60 z-50 flex justify-center items-center p-4 backdrop-blur-sm">
+<div className={`bg-white rounded-lg shadow-xl w-full ${sizeClass} animate-fade-in-up border border-slate-200`}>
+<div className="flex justify-between items-center p-4 border-b border-slate-200">
+<h3 className="text-lg font-semibold text-slate-800">{title}</h3>
+<button onClick={onClose} className="text-slate-400 hover:text-slate-700 transition-colors rounded-full p-1 hover:bg-slate-100">
+<X size={24} />
+</button>
+</div>
+<div className="p-6 max-h-[80vh] overflow-y-auto">{children}</div>
+</div>
+</div>
+);
+};
+
+const Toast = ({ message, type, show }) => {
+const [visible, setVisible] = React.useState(false);
+
+React.useEffect(() => {
+if (show) {
+setVisible(true);
+const timer = setTimeout(() => {
+setVisible(false);
+}, 4000);
+return () => clearTimeout(timer);
+}
+}, [show]);
+
+const bgColor = type === 'success' ? 'bg-blue-500' : type === 'error' ? 'bg-red-500' : type === 'info' ? 'bg-yellow-500' : 'bg-slate-700';
+
+return (
+<div className={`fixed top-5 right-5 z-[100] p-4 rounded-lg text-white ${bgColor} shadow-lg transition-all duration-300 ${visible ? 'translate-x-0 opacity-100' : 'translate-x-full opacity-0'}`}>
+{message}
+</div>
+);
+};
+
+const Logo = ({ className, logoUrl, title1, title2 }) => (
+<div className={`flex items-center gap-3 ${className}`}>
+<img
+src={logoUrl || "https://placehold.co/32x32/00a499/FFFFFF?text=S"}
+alt="Sibiomasi Logo"
+className="h-9 w-9 rounded-full object-cover shadow-md"
+onError={(e) => { e.target.onerror = null; e.target.src='https://placehold.co/32x32/00a499/FFFFFF?text=S'; }}
+/>
+<div className="flex items-baseline gap-1">
+<span className="text-xl font-extrabold bg-clip-text text-transparent bg-gradient-to-r from-blue-800 to-blue-500">
+{title1 || 'SIBIOMASI'}
+</span>
+<span className="text-xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-teal-600 to-teal-400">
+{title2 || 'KLINIK SEHAT'}
+</span>
+</div>
+</div>
+);
+
+// --- Komponen Filter Cabang ---
+const BranchFilter = ({ selectedBranchId, setSelectedBranchId }) => {
+const [branches, setBranches] = React.useState([]);
+
+React.useEffect(() => {
+const q = collection(db, "branches"); // Menghapus orderBy
+const unsubscribe = onSnapshot(q, (querySnapshot) => {
+let branchesData = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+branchesData.sort((a, b) => a.name.localeCompare(b.name)); // Pengurutan sisi klien
+setBranches(branchesData);
+});
+return () => unsubscribe();
+}, []);
+
+return (
+<div className="bg-white p-4 rounded-lg shadow-md border border-slate-200 mb-6 flex items-center gap-4">
+<Building2 className="text-slate-500" />
+<div className="flex-grow">
+<label htmlFor="branch-filter" className="text-sm font-medium text-slate-700 sr-only">Filter Cabang</label>
+<select
+id="branch-filter"
+value={selectedBranchId}
+onChange={(e) => setSelectedBranchId(e.target.value)}
+className="w-full bg-slate-50 border-slate-300 rounded-md py-2 px-4 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+>
+<option value="all">Semua Cabang</option>
+{branches.map(branch => (
+<option key={branch.id} value={branch.id}>{branch.name}</option>
+))}
+</select>
+</div>
+</div>
+);
+}
+
+// --- Komponen Filter Tanggal ---
+const DateRangeFilter = ({ dateRange, setDateRange }) => {
+const handleDateChange = (e) => {
+const { name, value } = e.target;
+const date = new Date(value);
+if (name === 'startDate') {
+date.setHours(0, 0, 0, 0);
+} else if (name === 'endDate') {
+date.setHours(23, 59, 59, 999);
+}
+setDateRange(prev => ({...prev, [name]: date }));
+};
+
+const setPresetRange = (preset) => {
+const end = new Date();
+end.setHours(23, 59, 59, 999); // End of today
+let start = new Date();
+start.setHours(0,0,0,0); // Start of today
+
+if(preset === '7days') {
+start.setDate(end.getDate() - 6); // Today plus 6 previous days
+} else if (preset === 'thisMonth') {
+start = new Date(end.getFullYear(), end.getMonth(), 1);
+} else if (preset === 'thisYear') {
+start = new Date(end.getFullYear(), 0, 1);
+}
+setDateRange({ startDate: start, endDate: end });
+};
+
+const formatDate = (date) => {
+if (!date) return '';
+return date.toISOString().split('T')[0];
+};
+
+return (
+<div className="bg-white p-4 rounded-lg shadow-md border border-slate-200 mb-6 flex flex-wrap items-center gap-4">
+<div className="flex-grow flex items-center gap-2">
+<input type="date" name="startDate" value={formatDate(dateRange.startDate)} onChange={handleDateChange} className="bg-slate-100 border border-slate-300 rounded-md py-2 px-4 focus:ring-2 focus:ring-blue-500 focus:outline-none" />
+<span>-</span>
+<input type="date" name="endDate" value={formatDate(dateRange.endDate)} onChange={handleDateChange} className="bg-slate-100 border border-slate-300 rounded-md py-2 px-4 focus:ring-2 focus:ring-blue-500 focus:outline-none" />
+</div>
+<div className="flex items-center gap-2">
+<button type="button" onClick={() => setPresetRange('today')} className="bg-slate-200 text-slate-700 font-medium py-2 px-4 rounded-md transition-colors hover:bg-slate-300">Hari Ini</button>
+<button type="button" onClick={() => setPresetRange('7days')} className="bg-slate-200 text-slate-700 font-medium py-2 px-4 rounded-md transition-colors hover:bg-slate-300">7 Hari</button>
+<button type="button" onClick={() => setPresetRange('thisMonth')} className="bg-slate-200 text-slate-700 font-medium py-2 px-4 rounded-md transition-colors hover:bg-slate-300">Bulan Ini</button>
+<button type="button" onClick={() => setPresetRange('thisYear')} className="bg-slate-200 text-slate-700 font-medium py-2 px-4 rounded-md transition-colors hover:bg-slate-300">Tahun Ini</button>
+</div>
+</div>
+);
+};
+
+const Footer = () => (
+<footer className="bg-white border-t border-slate-200 py-6 mt-auto">
+<div className="container mx-auto text-center text-slate-500 text-sm">
+<p>&copy; {new Date().getFullYear()} DewaDigital VisionerTeknologhy. Semua Karya Kami dilindungi.</p>
+</div>
+</footer>
+);
+
+// --- KOMPONEN HALAMAN PUBLIK ---
+const Header = ({ setView, openModal, user, userData, activeView, logoUrl, siteContent }) => {
+const [isMenuOpen, setIsMenuOpen] = React.useState(false);
+const navItems = [
+{ label: 'Beranda', view: 'landing' },
+{ label: 'Layanan', view: 'services' },
+{ label: 'Dokter', view: 'doctors-list' },
+{ label: 'Cabang', view: 'branches' },
+{ label: 'Kontak', view: 'contact' },
+];
+
+const NavLink = ({ label, view }) => (
+<a href="#" onClick={(e) => { e.preventDefault(); setView(view); setIsMenuOpen(false); }}
+className={`px-3 py-2 rounded-md text-sm font-medium transition-colors ${activeView === view ? 'text-blue-600 font-semibold' : 'text-slate-500 hover:text-blue-600'}`}>
+{label}
+</a>
+);
+
+const getDashboardView = () => {
+if (!userData) return 'landing';
+const userRole = userData.role ? userData.role.trim().toLowerCase() : '';
+// Memperbaiki penentuan dashboard berdasarkan role dan ketersediaan branchId
+if (userRole === 'admin' && !userData.branchId) return 'super-admin-dashboard';
+if (userRole === 'admin') return 'admin-dashboard';
+if (userRole === 'doctor') return 'doctor-dashboard';
+if (userRole === 'pharmacist') return 'admin-prescriptions';
+if (userRole === 'patient') return 'patient-dashboard';
+return 'landing';
+}
+
+return (
+<header className="bg-white/80 backdrop-blur-sm fixed top-0 left-0 right-0 z-40 border-b border-slate-200">
+<div className="container mx-auto px-4 sm:px-6 lg:px-8 flex justify-between items-center h-16">
+<div className="cursor-pointer" onClick={() => setView('landing')}>
+<Logo logoUrl={logoUrl} title1={siteContent?.logoTitle1} title2={siteContent?.logoTitle2} />
+</div>
+<nav className="hidden md:flex items-center space-x-2">
+{navItems.map(item => <NavLink key={item.view} {...item} />)}
+</nav>
+<div className="hidden md:block">
+{user ? (
+<button onClick={() => setView(getDashboardView())} className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-full font-semibold transition-all duration-300 text-sm shadow-md hover:shadow-lg">
+<Home size={16}/> Dasbor
+</button>
+) : (
+<button onClick={() => openModal('login')} className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-full font-semibold transition-all duration-300 text-sm shadow-md hover:shadow-lg">
+<LogIn size={16}/> Login / Daftar
+</button>
+)}
+</div>
+<div className="md:hidden">
+<button onClick={() => setIsMenuOpen(!isMenuOpen)} className="text-slate-600 hover:text-blue-600">
+<MenuIcon size={24} />
+</button>
+</div>
+</div>
+{isMenuOpen && (
+<div className="md:hidden bg-white border-t border-slate-200">
+<nav className="px-2 pt-2 pb-3 space-y-1 sm:px-3">
+{navItems.map(item => <NavLink key={item.view} {...item} />)}
+</nav>
+<div className="p-4 border-t border-slate-200">
+{user ? (
+<button onClick={() => { setView(getDashboardView()); setIsMenuOpen(false); }} className="w-full flex items-center justify-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-full font-semibold transition-colors">
+<Home size={18}/> Dasbor
+</button>
+) : (
+<button onClick={() => { openModal('login'); setIsMenuOpen(false); }} className="w-full flex items-center justify-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-full font-semibold transition-colors">
+<LogIn size={18}/> Login / Daftar
+</button>
+)}
+</div>
+</div>
+)}
+</header>
+);
+};
+
+const LandingPage = ({ setView, openModal, siteContent }) => {
+const FeatureCard = ({ icon, iconUrl, title, description }) => (
+<div className="bg-gradient-to-br from-blue-600 to-blue-800 p-8 rounded-xl shadow-lg text-white text-center transform hover:-translate-y-2 transition-transform duration-300">
+<div className="mx-auto bg-white/20 text-white w-16 h-16 rounded-full flex items-center justify-center mb-6">
+{iconUrl ? <img src={iconUrl} alt={title} className="w-8 h-8 object-contain"/> : icon}
+</div>
+<h3 className="text-xl font-bold mb-2">{title}</h3>
+<p className="text-blue-100">{description}</p>
+</div>
+);
+
+return (
+<div className="text-slate-800">
+<section className="min-h-screen bg-white flex items-center justify-center text-center p-4 pt-16">
+<div className="max-w-4xl">
+{siteContent?.heroImageUrl ? (
+<img
+src={siteContent.heroImageUrl}
+alt="Klinik Sehat"
+className="w-48 h-48 mx-auto mb-6 object-contain animate-fade-in"
+onError={(e) => { e.target.onerror = null; e.target.style.display='none'; }}
+/>
+) : (
+<Sun size={64} className="mx-auto text-teal-500 mb-4 animate-spin-slow" />
+)}
+<h1 className="text-4xl md:text-6xl font-extrabold">
+<span className="bg-clip-text text-transparent bg-gradient-to-r from-blue-800 to-blue-500">{siteContent?.logoTitle1 || 'SIBIOMASI'}</span> <span className="bg-clip-text text-transparent bg-gradient-to-r from-teal-600 to-teal-400">{siteContent?.logoTitle2 || 'KLINIK SEHAT'}</span>
+</h1>
+<p className="text-xl md:text-2xl text-slate-600 mt-4">{siteContent?.heroTitle || 'Pelayanan kesehatan secara alami terpercaya di Bali.'}</p>
+<div className="mt-8 flex flex-col sm:flex-row justify-center gap-4">
+<button
+onClick={() => openModal('register')}
+className="px-8 py-3 text-white rounded-full font-semibold transition-transform transform hover:scale-105 shadow-lg bg-gradient-to-r from-blue-600 to-cyan-500 hover:from-blue-700 hover:to-cyan-600">
+Buat Janji Temu
+</button>
+<button onClick={() => setView('doctors-list')} className="px-8 py-3 bg-white hover:bg-slate-100 text-slate-700 rounded-full font-semibold transition-transform transform hover:scale-105 shadow-lg border border-slate-200">Lihat Dokter Kami</button>
+</div>
+</div>
+</section>
+<section className="py-12 bg-white">
+<div className="container mx-auto px-4">
+<h2 className="text-3xl font-bold text-center mb-12">Layanan Unggulan Kami</h2>
+<div className="grid md:grid-cols-3 gap-8">
+<FeatureCard
+icon={<Calendar size={32} />}
+iconUrl={siteContent?.featureIcon1}
+title="Pendaftaran Online"
+description="Buat janji temu dengan dokter pilihan Anda kapan saja dan di mana saja."
+/>
+<FeatureCard
+icon={<ClipboardList size={32} />}
+iconUrl={siteContent?.featureIcon2}
+title="Rekam Medis Digital"
+description="Akses riwayat kesehatan, hasil lab, dan resep Anda secara aman."
+/>
+<FeatureCard
+icon={<Stethoscope size={32} />}
+iconUrl={siteContent?.featureIcon3}
+title="Dokter Profesional"
+description="Tim dokter kami terdiri dari para ahli di berbagai bidang spesialisasi."
+/>
+</div>
+</div>
+</section>
+</div>
+);
+};
+
+const DoctorsListPage = ({ setView }) => {
+const [doctors, setDoctors] = React.useState([]);
+React.useEffect(() => {
+const q = collection(db, `doctors`); // Menghapus orderBy
+const unsubscribe = onSnapshot(q, (querySnapshot) => {
+let docs = [];
+querySnapshot.forEach((doc) => {
+docs.push({ id: doc.id, ...doc.data() });
+});
+docs.sort((a, b) => a.name.localeCompare(b.name)); // Pengurutan sisi klien
+setDoctors(docs);
+});
+return () => unsubscribe();
+}, []);
+
+return (
+<div className="container mx-auto p-4 sm:p-6 lg:p-8 pt-24 text-slate-800">
+<h1 className="text-3xl font-bold mb-8 text-center">Tim Dokter Profesional Kami</h1>
+<div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-8">
+{doctors.map(doctor => (
+<div key={doctor.id} className="bg-white rounded-lg p-6 text-center border border-slate-200 shadow-md transform hover:-translate-y-2 transition-transform duration-300">
+<img src={doctor.photoURL} alt={doctor.name} className="w-24 h-24 rounded-full mx-auto mb-4 border-4 border-blue-500 object-cover" />
+<h3 className="text-xl font-bold text-slate-800">{doctor.name}</h3>
+<p className="text-blue-600">{doctor.specialty}</p>
+</div>
+))}
+</div>
+</div>
+);
+};
+
+const ServicesPage = ({ setView }) => {
+return (
+<div className="container mx-auto p-4 sm:p-6 lg:p-8 pt-24 text-slate-800">
+<h1 className="text-3xl font-bold mb-8 text-center">Layanan Medis Kami</h1>
+<div className="grid md:grid-cols-2 lg:grid-cols-3 gap-8">
+{['Kardiologi', 'Pediatri', 'Dermatologi', 'Ortopedi', 'Neurologi', 'Ginekologi'].map(service => (
+<div key={service} className="bg-gradient-to-br from-blue-600 to-blue-800 p-6 rounded-xl shadow-lg text-white">
+<h3 className="text-xl font-bold mb-2">{service}</h3>
+<p className="text-blue-100">Kami menyediakan layanan {service} komprehensif dengan dukungan teknologi medis terkini dan tim dokter ahli.</p>
+</div>
+))}
+</div>
+</div>
+);
+};
+
+const BranchesPage = ({ setView }) => {
+const [branches, setBranches] = React.useState([]);
+
+React.useEffect(() => {
+const q = collection(db, "branches");
+const unsubscribe = onSnapshot(q, (querySnapshot) => {
+let branchesData = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+branchesData.sort((a, b) => a.name.localeCompare(b.name)); // Pengurutan sisi klien
+setBranches(branchesData);
+});
+return () => unsubscribe();
+}, []);
+
+return (
+<div className="container mx-auto p-4 sm:p-6 lg:p-8 pt-24 text-slate-800">
+<h1 className="text-3xl font-bold mb-8 text-center">Cabang Klinik Kami</h1>
+<div className="grid md:grid-cols-2 gap-8 max-w-4xl mx-auto">
+{branches.map(branch => (
+<div key={branch.id} className="bg-gradient-to-br from-blue-600 to-blue-800 p-6 rounded-xl shadow-lg text-white">
+<h3 className="text-xl font-bold mb-2">{branch.name}</h3>
+<p className="flex items-center gap-2 mt-2 text-blue-100"><MapPin size={16}/> {branch.address}</p>
+<p className="flex items-center gap-2 mt-2 text-blue-100"><Phone size={16}/> {branch.phone || '-'}</p>
+</div>
+))}
+</div>
+</div>
+);
+};
+
+const ContactPage = ({ setView }) => {
+return (
+<div className="container mx-auto p-4 sm:p-6 lg:p-8 pt-24 text-slate-800">
+<h1 className="text-3xl font-bold mb-8 text-center">Hubungi Kami</h1>
+<div className="max-w-xl mx-auto bg-white p-8 rounded-lg border shadow-md">
+<p className="text-center text-slate-600 mb-6">Untuk informasi lebih lanjut, silakan hubungi kami melalui kanal di bawah ini.</p>
+<div className="flex flex-col gap-4">
+<a href="https://wa.me/628123456789" target="_blank" rel="noopener noreferrer" className="flex items-center justify-center gap-3 p-4 bg-green-500 hover:bg-green-600 text-white rounded-lg font-semibold transition-colors">
+<MessageSquare/> Hubungi via WhatsApp
+</a>
+<a href="https://www.facebook.com/sibiomasi" target="_blank" rel="noopener noreferrer" className="flex items-center justify-center gap-3 p-4 bg-blue-700 hover:bg-blue-800 text-white rounded-lg font-semibold transition-colors">
+<Facebook/> Kunjungi Facebook Kami
+</a>
+</div>
+</div>
+</div>
+);
+};
+
+const AuthModal = ({ mode, setMode, onClose, showToast }) => {
+const [email, setEmail] = React.useState('');
+const [password, setPassword] = React.useState('');
+const [name, setName] = React.useState('');
+const [isLoading, setIsLoading] = React.useState(false);
+
+const handleRegister = async (e) => {
+e.preventDefault();
+setIsLoading(true);
+try {
+const userCredential = await createUserWithEmailAndPassword(auth, email, password);
+await updateProfile(userCredential.user, { displayName: name });
+await setDoc(doc(db, "users", userCredential.user.uid), {
+uid: userCredential.user.uid, name, email, role: 'patient', createdAt: Timestamp.now()
+});
+showToast("Pendaftaran berhasil! Selamat datang.", "success");
+onClose();
+} catch (error) {
+console.error("Register error:", error.code, error.message);
+showToast(error.code === 'auth/email-already-in-use' ? 'Email sudah terdaftar.' : 'Pendaftaran gagal.', "error");
+} finally {
+setIsLoading(false);
+}
+};
+
+const handleLogin = async (e) => {
+e.preventDefault();
+setIsLoading(true);
+try {
+await signInWithEmailAndPassword(auth, email, password);
+showToast("Login berhasil!", "success");
+onClose();
+} catch (error) {
+console.error("Login error:", error.code, error.message);
+let errorMessage = "Email atau password salah. Silakan coba lagi.";
+if (error.code === 'auth/too-many-requests') {
+errorMessage = "Terlalu banyak percobaan gagal. Coba lagi nanti.";
+} else if (error.code === 'auth/network-request-failed') {
+errorMessage = "Gagal terhubung ke server. Periksa koneksi internet Anda.";
+} else if (error.code === 'auth/invalid-credential') {
+errorMessage = "Email atau password salah.";
+}
+showToast(errorMessage, "error");
+} finally {
+setIsLoading(false);
+}
+};
+
+return (
+<div className="text-slate-800">
+<h2 className="text-2xl font-bold mb-2 text-center">{mode === 'login' ? 'Login Akun' : 'Daftar Akun Baru'}</h2>
+<p className="text-center text-slate-500 mb-6">{mode === 'login' ? 'Selamat datang kembali!' : 'Buat akun untuk memulai.'}</p>
+<form onSubmit={mode === 'login' ? handleLogin : handleRegister} className="space-y-4">
+{mode === 'register' && (
+<div className="relative">
+<User className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+<input type="text" placeholder="Nama Lengkap" value={name} onChange={(e) => setName(e.target.value)} className="w-full bg-slate-100 border-slate-300 rounded-md py-3 pl-12 pr-4 focus:ring-2 focus:ring-blue-500 focus:outline-none" required />
+</div>
+)}
+<div className="relative">
+<Mail className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+<input type="email" placeholder="Alamat Email" value={email} onChange={(e) => setEmail(e.target.value)} className="w-full bg-slate-100 border-slate-300 rounded-md py-3 pl-12 pr-4 focus:ring-2 focus:ring-blue-500 focus:outline-none" required />
+</div>
+<div className="relative">
+<Lock className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+<input type="password" placeholder="Password" value={password} onChange={(e) => setPassword(e.target.value)} className="w-full bg-slate-100 border-slate-300 rounded-md py-3 pl-12 pr-4 focus:ring-2 focus:ring-blue-500 focus:outline-none" required />
+</div>
+<div className="flex flex-col sm:flex-row-reverse gap-3 pt-4">
+<button type="submit" disabled={isLoading} className="w-full py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-md font-semibold transition-colors disabled:bg-blue-400 disabled:cursor-not-allowed">
+{isLoading ? 'Memproses...' : (mode === 'login' ? 'Login' : 'Daftar')}
+</button>
+<button type="button" onClick={onClose} className="w-full py-3 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-md font-semibold transition-colors">
+Batal
+</button>
+</div>
+</form>
+<p className="text-center text-sm text-slate-500 mt-6">
+{mode === 'login' ? "Belum punya akun? " : "Sudah punya akun? "}
+<button onClick={() => setMode(mode === 'login' ? 'register' : 'login')} className="text-blue-600 hover:underline font-semibold">
+{mode === 'login' ? 'Daftar di sini' : 'Login di sini'}
+</button>
+</p>
+</div>
+);
+};
+
+const PatientDashboard = ({ user, userData }) => {
+const [appointments, setAppointments] = React.useState([]);
+const [isLoading, setIsLoading] = React.useState(true);
+
+React.useEffect(() => {
+if (!user || !userData || userData.role !== 'patient') {
+setIsLoading(false);
+return;
+}
+
+const q = query(collection(db, "appointments"), where("patientUid", "==", user.uid));
+const unsubscribe = onSnapshot(q, (querySnapshot) => {
+let appts = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+// Sort on the client-side
+appts.sort((a, b) => b.createdAt.toMillis() - a.createdAt.toMillis());
+setAppointments(appts);
+setIsLoading(false);
+});
+return () => unsubscribe();
+}, [user, userData]);
+
+if (userData && userData.role !== 'patient') {
+return (
+<div className="p-4 sm:p-6 lg:p-8 text-slate-800 text-center">
+<Loader2 className="animate-spin inline-block mr-2" /> Memuat dasbor yang sesuai...
+</div>
+);
+}
+
+return (
+<div className="p-4 sm:p-6 lg:p-8 text-slate-800">
+<h1 className="text-3xl font-bold">Selamat Datang, {userData?.name}</h1>
+<p className="text-slate-500 mt-2">Ini adalah dasbor kesehatan pribadi Anda.</p>
+<div className="mt-8 bg-white p-6 rounded-lg border border-slate-200 shadow-md">
+<h2 className="text-xl font-bold mb-4">Janji Temu Mendatang</h2>
+{isLoading ? (
+<div className="text-center p-4">Memuat janji temu...</div>
+) : appointments.length > 0 ? (
+<ul className="space-y-4">
+{appointments.map(app => (
+<li key={app.id} className="p-4 border-l-4 border-blue-500 bg-blue-50 rounded-md flex items-center justify-between">
+<div>
+<p className="font-semibold">{app.doctorName}</p>
+<p className="text-sm text-slate-600">{app.date} pukul {app.time}</p>
+</div>
+<span className="px-2 py-1 text-xs font-semibold text-blue-800 bg-blue-200 rounded-full">{app.status}</span>
+</li>
+))}
+</ul>
+) : (
+<p className="text-slate-500">Anda tidak memiliki janji temu yang akan datang.</p>
+)}
+</div>
+</div>
+);
+};
+const AdminDashboard = ({ user, userData, showToast, selectedBranchId }) => {
+const [stats, setStats] = React.useState({ patients: 0, doctors: 0, appointments: 0, revenue: 0 });
+
+React.useEffect(() => {
+const fetchStats = async () => {
+try {
+// Queries filtered by branch
+const patientsQuery = (userData.role === 'admin' && userData.branchId) || selectedBranchId !== 'all'
+? query(collection(db, "users"), where("role", "==", "patient"), where("branchId", "==", selectedBranchId === 'all' ? userData.branchId : selectedBranchId))
+: query(collection(db, "users"), where("role", "==", "patient"));
+
+const doctorsQuery = (userData.role === 'admin' && userData.branchId) || selectedBranchId !== 'all'
+? query(collection(db, "doctors"), where("branchId", "==", selectedBranchId === 'all' ? userData.branchId : selectedBranchId))
+: collection(db, "doctors");
+
+const appointmentsQuery = (userData.role === 'admin' && userData.branchId) || selectedBranchId !== 'all'
+? query(collection(db, "appointments"), where("branchId", "==", selectedBranchId === 'all' ? userData.branchId : selectedBranchId))
+: collection(db, "appointments");
+
+const transactionsQuery = (userData.role === 'admin' && userData.branchId) || selectedBranchId !== 'all'
+? query(collection(db, "transactions"), where("branchId", "==", selectedBranchId === 'all' ? userData.branchId : selectedBranchId))
+: collection(db, "transactions");
+
+const [patientsSnap, doctorsSnap, appointmentsSnap, transactionsSnap] = await Promise.all([
+getDocs(patientsQuery),
+getDocs(doctorsQuery),
+getDocs(appointmentsQuery),
+getDocs(transactionsQuery)
+]);
+
+const totalRevenue = transactionsSnap.docs.reduce((sum, doc) => sum + doc.data().totalAmount, 0);
+
+setStats({
+patients: patientsSnap.size,
+doctors: doctorsSnap.size,
+appointments: appointmentsSnap.size,
+revenue: totalRevenue
+});
+} catch (error) {
+console.error("Error fetching dashboard stats:", error);
+showToast("Gagal memuat statistik dasbor.", "error");
+}
+};
+fetchStats();
+}, [selectedBranchId, userData, showToast]);
+
+return (
+<div className="p-4 sm:p-6 lg:p-8 text-slate-800">
+<h1 className="text-3xl font-bold">Dasbor Admin</h1>
+<p className="text-slate-500 mt-2">Selamat datang kembali, {userData?.name}!</p>
+<div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mt-8">
+<StatCard
+icon={<Users size={32} className="text-blue-500" />}
+title="Total Pasien"
+value={stats.patients}
+color="border-blue-500"
+/>
+<StatCard
+icon={<Stethoscope size={32} className="text-green-500" />}
+title="Total Dokter"
+value={stats.doctors}
+color="border-green-500"
+/>
+<StatCard
+icon={<Calendar size={32} className="text-yellow-500" />}
+title="Total Janji Temu"
+value={stats.appointments}
+color="border-yellow-500"
+/>
+<StatCard
+icon={<DollarSign size={32} className="text-teal-500" />}
+title="Total Pendapatan"
+value={`Rp${stats.revenue.toLocaleString('id-ID')}`}
+color="border-teal-500"
+/>
+</div>
+</div>
+);
+};
+const SuperAdminDashboard = ({ user, userData, showToast }) => {
+const [stats, setStats] = React.useState({ branches: 0, totalPatients: 0, totalRevenue: 0 });
+const [branchStats, setBranchStats] = React.useState([]);
+const [isLoading, setIsLoading] = React.useState(true);
+
+React.useEffect(() => {
+const fetchGlobalStats = async () => {
+try {
+const [branchesSnap, patientsSnap, transactionsSnap] = await Promise.all([
+getDocs(collection(db, "branches")),
+getDocs(query(collection(db, "users"), where("role", "==", "patient"))),
+getDocs(collection(db, "transactions"))
+]);
+const totalRevenue = transactionsSnap.docs.reduce((sum, doc) => sum + doc.data().totalAmount, 0);
+
+setStats({
+branches: branchesSnap.size,
+totalPatients: patientsSnap.size,
+totalRevenue: totalRevenue
+});
+
+const branchMap = {};
+branchesSnap.docs.forEach(doc => {
+branchMap[doc.id] = { name: doc.data().name, patients: 0, revenue: 0 };
+});
+
+patientsSnap.docs.forEach(doc => {
+const patientBranchId = doc.data().branchId;
+if (branchMap[patientBranchId]) {
+branchMap[patientBranchId].patients++;
+}
+});
+
+transactionsSnap.docs.forEach(doc => {
+const transactionBranchId = doc.data().branchId;
+if (branchMap[transactionBranchId]) {
+branchMap[transactionBranchId].revenue += doc.data().totalAmount;
+}
+});
+
+const statsArray = Object.values(branchMap);
+statsArray.sort((a,b) => a.name.localeCompare(b.name)); // Pengurutan sisi klien
+setBranchStats(statsArray);
+
+} catch (error) {
+console.error("Error fetching super admin stats:", error);
+showToast("Gagal memuat statistik dasbor.", "error");
+} finally {
+setIsLoading(false);
+}
+};
+
+const unsubscribeBranches = onSnapshot(collection(db, "branches"), fetchGlobalStats);
+const unsubscribeUsers = onSnapshot(collection(db, "users"), fetchGlobalStats);
+const unsubscribeTransactions = onSnapshot(collection(db, "transactions"), fetchGlobalStats);
+
+return () => {
+unsubscribeBranches();
+unsubscribeUsers();
+unsubscribeTransactions();
+};
+}, [showToast]);
+
+return (
+<div className="p-4 sm:p-6 lg:p-8 text-slate-800">
+<h1 className="text-3xl font-bold">Dashboard Super Admin</h1>
+<p className="text-slate-500 mt-2">Selamat datang, {userData?.name}! Ikhtisar seluruh klinik di bawah naungan Anda.</p>
+
+<div className="grid grid-cols-1 md:grid-cols-3 gap-6 mt-8">
+<StatCard
+icon={<Building2 size={32} className="text-purple-500" />}
+title="Total Cabang"
+value={stats.branches}
+color="border-purple-500"
+/>
+<StatCard
+icon={<Users2 size={32} className="text-blue-500" />}
+title="Total Pasien"
+value={stats.totalPatients}
+color="border-blue-500"
+/>
+<StatCard
+icon={<DollarSign size={32} className="text-teal-500" />}
+title="Total Pendapatan"
+value={`Rp${stats.totalRevenue.toLocaleString('id-ID')}`}
+color="border-teal-500"
+/>
+</div>
+
+<div className="mt-8 bg-white p-6 rounded-lg border border-slate-200 shadow-md">
+<h2 className="text-xl font-bold mb-4">Statistik Per Cabang</h2>
+<div className="overflow-x-auto">
+<table className="w-full text-left">
+<thead className="bg-slate-50">
+<tr>
+<th className="p-4 font-semibold">Nama Cabang</th>
+<th className="p-4 font-semibold">Jumlah Pasien</th>
+<th className="p-4 font-semibold">Pendapatan</th>
+</tr>
+</thead>
+<tbody>
+{isLoading ? (
+<tr><td colSpan="3" className="text-center p-8">Memuat data cabang...</td></tr>
+) : branchStats.length === 0 ? (
+<tr><td colSpan="3" className="text-center p-8">Belum ada data cabang.</td></tr>
+) : (
+branchStats.map((branch, index) => (
+<tr key={index} className="border-t border-slate-200 hover:bg-slate-50">
+<td className="p-4 font-semibold">{branch.name}</td>
+<td className="p-4 text-slate-600">{branch.patients}</td>
+<td className="p-4 text-slate-600">Rp{branch.revenue.toLocaleString('id-ID')}</td>
+</tr>
+))
+)}
+</tbody>
+</table>
+</div>
+</div>
+</div>
+);
+};
+const DoctorDashboard = ({ user, userData, setView }) => {
+const [stats, setStats] = React.useState({ today: 0, upcoming: 0 });
+const [appointments, setAppointments] = React.useState([]);
+const [isLoading, setIsLoading] = React.useState(true);
+
+React.useEffect(() => {
+if (!user) return;
+
+const today = new Date();
+today.setHours(0, 0, 0, 0);
+const todayString = today.toISOString().split('T')[0];
+
+const q = query(
+collection(db, "appointments"),
+where("doctorUid", "==", user.uid)
+);
+
+const unsubscribe = onSnapshot(q, (querySnapshot) => {
+let appts = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+
+// Sort on the client-side by creation date
+appts.sort((a, b) => b.createdAt.toMillis() - a.createdAt.toMillis());
+
+const todayCount = appts.filter(a => a.date === todayString).length;
+const upcomingCount = appts.filter(a => new Date(a.date) >= today).length;
+
+setAppointments(appts);
+setStats({ today: todayCount, upcoming: upcomingCount });
+setIsLoading(false);
+});
+
+return () => unsubscribe();
+}, [user]);
+
+return (
+<div className="p-4 sm:p-6 lg:p-8 text-slate-800">
+<h1 className="text-3xl font-bold">Dasbor Dokter</h1>
+<p className="text-slate-500 mt-2">Selamat datang, {userData?.name}! Kelola jadwal dan data pasien Anda di sini.</p>
+
+<div className="grid grid-cols-1 md:grid-cols-2 gap-6 mt-8">
+<StatCard
+icon={<Calendar size={32} className="text-blue-500" />}
+title="Janji Temu Hari Ini"
+value={stats.today}
+color="border-blue-500"
+/>
+<StatCard
+icon={<Clock size={32} className="text-green-500" />}
+title="Total Janji Temu Mendatang"
+value={stats.upcoming}
+color="border-green-500"
+/>
+</div>
+
+<div className="mt-8 bg-white p-6 rounded-lg border border-slate-200 shadow-md">
+<h2 className="text-xl font-bold mb-4">Daftar Janji Temu Anda</h2>
+<div className="overflow-x-auto">
+<table className="w-full text-left">
+<thead className="bg-slate-50">
+<tr>
+<th className="p-4 font-semibold">Pasien</th>
+<th className="p-4 font-semibold">Tanggal</th>
+<th className="p-4 font-semibold">Waktu</th>
+<th className="p-4 font-semibold">Status</th>
+</tr>
+</thead>
+<tbody>
+{isLoading ? (
+<tr><td colSpan="4" className="text-center p-8">Memuat janji temu...</td></tr>
+) : appointments.length === 0 ? (
+<tr><td colSpan="4" className="text-center p-8">Belum ada janji temu.</td></tr>
+) : (
+appointments.map(app => (
+<tr key={app.id} className="border-t border-slate-200 hover:bg-slate-50">
+<td className="p-4 font-semibold">{app.patientName}</td>
+<td className="p-4 text-slate-600">{app.date}</td>
+<td className="p-4 text-slate-600">{app.time}</td>
+<td className="p-4">
+<span className={`px-2 py-1 text-xs font-semibold rounded-full ${
+app.status === 'Terkonfirmasi' ? 'text-green-800 bg-green-100' :
+app.status === 'Dibatalkan' ? 'text-red-800 bg-red-100' :
+'text-yellow-800 bg-yellow-100'
+}`}>
+{app.status}
+</span>
+</td>
+</tr>
+))
+)}
+</tbody>
+</table>
+</div>
+</div>
+</div>
+);
+};
+const ConfirmationModal = ({ isOpen, onClose, onConfirm, message, confirmText = "Hapus", confirmColor = "bg-red-600 hover:bg-red-700" }) => {
+return (
+<Modal isOpen={isOpen} onClose={onClose} title="Konfirmasi">
+<p className="text-center text-slate-700 mb-6">{message}</p>
+<div className="flex justify-center gap-4">
+<button
+onClick={onClose}
+className="px-4 py-2 bg-slate-200 text-slate-700 rounded-md hover:bg-slate-300 transition-colors"
+>
+Batal
+</button>
+<button
+onClick={onConfirm}
+className={`px-4 py-2 text-white rounded-md transition-colors ${confirmColor}`}
+>
+{confirmText}
+</button>
+</div>
+</Modal>
+);
+};
+const DoctorFormModal = ({ isOpen, onClose, doctor, showToast, userData, selectedBranchId }) => {
+const [formData, setFormData] = React.useState({ name: '', specialty: '', bio: '' });
+const [photoFile, setPhotoFile] = React.useState(null);
+const [photoPreview, setPhotoPreview] = React.useState(null);
+const [isLoading, setIsLoading] = React.useState(false);
+const fileInputRef = React.useRef(null);
+React.useEffect(() => {
+if (doctor) {
+setFormData({ name: doctor.name, specialty: doctor.specialty, bio: doctor.bio });
+setPhotoPreview(doctor.photoURL);
+} else {
+setFormData({ name: '', specialty: '', bio: '' });
+setPhotoPreview(null);
+}
+setPhotoFile(null);
+}, [doctor, isOpen]);
+const handleFileChange = (e) => {
+const file = e.target.files[0];
+if (file) {
+setPhotoFile(file);
+const reader = new FileReader();
+reader.onloadend = () => setPhotoPreview(reader.result);
+reader.readAsDataURL(file);
+}
+};
+const handleSubmit = async (e) => {
+e.preventDefault();
+
+const isSuperAdmin = userData.role === 'admin' && !userData.branchId;
+const branchToSave = isSuperAdmin ? selectedBranchId : userData.branchId;
+
+if (isSuperAdmin && branchToSave === 'all') {
+showToast('Silakan pilih cabang spesifik untuk menambahkan/mengedit data.', 'error');
+return;
+}
+
+setIsLoading(true);
+let photoURL = doctor?.photoURL || '';
+try {
+if (photoFile) {
+if (doctor && doctor.photoURL && doctor.photoURL.includes('firebasestorage')) {
+try {
+const oldPhotoRef = ref(storage, doctor.photoURL);
+await deleteObject(oldPhotoRef);
+} catch (error) {
+console.warn("Gagal menghapus foto lama, mungkin URL tidak valid atau sudah dihapus:", error);
+}
+}
+const storageRef = ref(storage, `doctors/${Date.now()}_${photoFile.name}`);
+const snapshot = await uploadBytes(storageRef, photoFile);
+photoURL = await getDownloadURL(snapshot.ref);
+}
+
+const dataToSave = { ...formData, photoURL, branchId: branchToSave };
+
+if (doctor) {
+const docRef = doc(db, 'doctors', doctor.id);
+await updateDoc(docRef, dataToSave);
+showToast('Data dokter berhasil diperbarui', 'success');
+await addAuditLog('Update Dokter', `Mengedit data dokter: ${formData.name}`, branchToSave);
+} else {
+await addDoc(collection(db, 'doctors'), dataToSave);
+showToast('Dokter baru berhasil ditambahkan', 'success');
+await addAuditLog('Tambah Dokter', `Menambahkan dokter baru: ${formData.name}`, branchToSave);
+}
+onClose();
+} catch (error) {
+console.error("Gagal menyimpan data dokter:", error.code, error.message);
+showToast(`Gagal menyimpan: ${error.message}`, 'error');
+} finally {
+setIsLoading(false);
+}
+};
+return (
+<Modal isOpen={isOpen} onClose={onClose} title={doctor ? 'Edit Dokter' : 'Tambah Dokter Baru'} size="lg">
+<form onSubmit={handleSubmit} className="space-y-4">
+<div className="flex flex-col items-center gap-4">
+<img src={photoPreview || 'https://placehold.co/128x128/e2e8f0/94a3b8?text=Foto'} alt="Preview" className="w-32 h-32 rounded-full object-cover border-4 border-slate-200" />
+<input type="file" accept="image/*" onChange={handleFileChange} ref={fileInputRef} className="hidden" />
+<button type="button" onClick={() => fileInputRef.current.click()} className="flex items-center gap-2 px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-full font-semibold text-sm">
+<UploadCloud size={16}/> Ganti Foto
+</button>
+</div>
+<div>
+<label className="block text-sm font-medium text-slate-700">Nama Lengkap</label>
+<input type="text" value={formData.name} onChange={(e) => setFormData({...formData, name: e.target.value})} className="mt-1 w-full bg-slate-100 border-slate-300 rounded-md py-2 px-4 focus:ring-2 focus:ring-blue-500 focus:outline-none" required />
+</div>
+<div>
+<label className="block text-sm font-medium text-slate-700">Spesialisasi</label>
+<input type="text" value={formData.specialty} onChange={(e) => setFormData({...formData, specialty: e.target.value})} className="mt-1 w-full bg-slate-100 border-slate-300 rounded-md py-2 px-4 focus:ring-2 focus:ring-blue-500 focus:outline-none" required />
+</div>
+<div>
+<label className="block text-sm font-medium text-slate-700">Bio Singkat</label>
+<textarea value={formData.bio} onChange={(e) => setFormData({...formData, bio: e.target.value})} rows="3" className="mt-1 w-full bg-slate-100 border-slate-300 rounded-md py-2 px-4 focus:ring-2 focus:ring-blue-500 focus:outline-none" required></textarea>
+</div>
+<div className="flex justify-end gap-3 pt-4">
+<button type="button" onClick={onClose} className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-md font-semibold">Batal</button>
+<button type="submit" disabled={isLoading} className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-md font-semibold flex items-center gap-2 disabled:bg-blue-400">
+{isLoading ? <><Loader2 size={18} className="animate-spin"/> Menyimpan...</> : <><Save size={18}/> Simpan</>}
+</button>
+</div>
+</form>
+</Modal>
+);
+};
+const AdminDoctorsPanel = ({ showToast, userData, selectedBranchId }) => {
+const [doctors, setDoctors] = React.useState([]);
+const [isLoading, setIsLoading] = React.useState(true);
+const [isModalOpen, setIsModalOpen] = React.useState(false);
+const [editingDoctor, setEditingDoctor] = React.useState(null);
+const [isConfirmModalOpen, setIsConfirmModalOpen] = React.useState(false);
+const [doctorToDelete, setDoctorToDelete] = React.useState(null);
+
+React.useEffect(() => {
+const baseQuery = collection(db, "doctors");
+let q;
+if (userData.branchId) {
+q = query(baseQuery, where("branchId", "==", userData.branchId));
+} else if (selectedBranchId !== 'all') {
+q = query(baseQuery, where("branchId", "==", selectedBranchId));
+} else {
+q = query(baseQuery);
+}
+
+const unsubscribe = onSnapshot(q, (querySnapshot) => {
+let docsData = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+docsData.sort((a, b) => a.name.localeCompare(b.name)); // Pengurutan sisi klien
+setDoctors(docsData);
+setIsLoading(false);
+}, (error) => {
+console.error("Firestore error: ", error);
+showToast("Gagal memuat data dokter.", "error");
+setIsLoading(false);
+});
+
+return () => unsubscribe();
+}, [selectedBranchId, userData, showToast]);
+
+const handleAdd = () => {
+if (!userData.branchId && selectedBranchId === 'all') {
+showToast('Silakan pilih cabang di atas sebelum menambahkan data.', 'error');
+return;
+}
+setEditingDoctor(null);
+setIsModalOpen(true);
+};
+const handleEdit = (doctor) => { setEditingDoctor(doctor); setIsModalOpen(true); };
+
+const handleDeleteClick = (doctor) => {
+setDoctorToDelete(doctor);
+setIsConfirmModalOpen(true);
+};
+
+const handleDeleteConfirm = async () => {
+const doctor = doctorToDelete;
+if (!doctor) return;
+try {
+if (doctor.photoURL && doctor.photoURL.includes('firebasestorage')) {
+try {
+const oldPhotoRef = ref(storage, doctor.photoURL);
+await deleteObject(oldPhotoRef);
+} catch (error) {
+console.warn("Gagal menghapus foto lama, mungkin URL tidak valid atau sudah dihapus:", error);
+}
+}
+await deleteDoc(doc(db, "doctors", doctor.id));
+showToast("Dokter berhasil dihapus", "success");
+await addAuditLog('Hapus Dokter', `Menghapus data dokter: ${doctor.name}`);
+} catch (error) {
+console.error("Error deleting doctor: ", error);
+showToast("Gagal menghapus dokter", "error");
+} finally {
+setIsConfirmModalOpen(false);
+setDoctorToDelete(null);
+}
+};
+
+return (
+<div className="p-4 sm:p-6 lg:p-8 text-slate-800">
+<div className="flex justify-between items-center mb-6">
+<div>
+<h1 className="text-3xl font-bold">Manajemen Dokter</h1>
+<p className="text-slate-500 mt-1">Tambah, edit, atau hapus data dokter.</p>
+</div>
+<button onClick={handleAdd} className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-full font-semibold transition-colors">
+<UserPlus size={18}/> Tambah Dokter
+</button>
+</div>
+<div className="bg-white rounded-lg shadow-md border border-slate-200 overflow-x-auto">
+<table className="w-full text-left">
+<thead className="bg-slate-50">
+<tr>
+<th className="p-4 font-semibold">Nama Dokter</th>
+<th className="p-4 font-semibold">Spesialisasi</th>
+<th className="p-4 font-semibold">Aksi</th>
+</tr>
+</thead>
+<tbody>
+{isLoading ? (
+<tr><td colSpan="3" className="text-center p-8">Memuat data dokter...</td></tr>
+) : doctors.length === 0 ? (
+<tr><td colSpan="3" className="text-center p-8">Belum ada data dokter.</td></tr>
+) : (
+doctors.map(doctor => (
+<tr key={doctor.id} className="border-t border-slate-200 hover:bg-slate-50">
+<td className="p-4 flex items-center gap-4">
+<img src={doctor.photoURL} alt={doctor.name} className="w-10 h-10 rounded-full object-cover" />
+<div>
+<p className="font-semibold">{doctor.name}</p>
+<p className="text-sm text-slate-500">{doctor.bio}</p>
+</div>
+</td>
+<td className="p-4 text-slate-600">{doctor.specialty}</td>
+<td className="p-4">
+<div className="flex gap-2">
+<button onClick={() => handleEdit(doctor)} className="p-2 text-blue-600 hover:bg-blue-100 rounded-full"><Edit size={16}/></button>
+<button onClick={() => handleDeleteClick(doctor)} className="p-2 text-red-600 hover:bg-red-100 rounded-full"><Trash2 size={16}/></button>
+</div>
+</td>
+</tr>
+))
+)}
+</tbody>
+</table>
+</div>
+<DoctorFormModal isOpen={isModalOpen} onClose={() => setIsModalOpen(false)} doctor={editingDoctor} showToast={showToast} userData={userData} selectedBranchId={selectedBranchId} />
+<ConfirmationModal
+isOpen={isConfirmModalOpen}
+onClose={() => setIsConfirmModalOpen(false)}
+onConfirm={handleDeleteConfirm}
+message={`Apakah Anda yakin ingin menghapus Dr. ${doctorToDelete?.name}?`}
+/>
+</div>
+);
+};
+const PlaceholderPanel = ({ title, description }) => (
+<div className="p-4 sm:p-6 lg:p-8 text-slate-800">
+<h1 className="text-3xl font-bold">{title}</h1>
+<p className="text-slate-500 mt-2">{description}</p>
+<div className="mt-8 p-6 text-center bg-slate-100 rounded-lg">
+<p className="text-slate-500">Fitur ini sedang dalam pengembangan.</p>
+</div>
+</div>
+);
+const AdminUserManagementPanel = () => (
+<PlaceholderPanel
+title="Manajemen Pengguna & Hak Akses"
+description="Tambah, edit, atau hapus pengguna dan atur hak akses (role) mereka di sini."
+/>
+);
+
+// --- [START] MODUL HEALTHY LIFESTYLE ---
+
+const LifestyleProgramFormModal = ({ isOpen, onClose, showToast, patient, program, userData, selectedBranchId }) => {
+const [formData, setFormData] = React.useState({ programName: '', description: '', startDate: '', endDate: '' });
+const [targets, setTargets] = React.useState([{ name: '', category: 'Diet' }]);
+const [isLoading, setIsLoading] = React.useState(false);
+
+React.useEffect(() => {
+if (program) {
+setFormData({
+programName: program.programName,
+description: program.description,
+startDate: program.startDate,
+endDate: program.endDate,
+});
+setTargets(program.targets || [{ name: '', category: 'Diet' }]);
+} else {
+setFormData({ programName: '', description: '', startDate: '', endDate: '' });
+setTargets([{ name: '', category: 'Diet' }]);
+}
+}, [program, isOpen]);
+
+const handleTargetChange = (index, event) => {
+const values = [...targets];
+values[index][event.target.name] = event.target.value;
+setTargets(values);
+};
+const handleAddTarget = () => setTargets([...targets, { name: '', category: 'Diet' }]);
+const handleRemoveTarget = (index) => {
+const values = [...targets];
+values.splice(index, 1);
+setTargets(values);
+};
+
+const handleSubmit = async (e) => {
+e.preventDefault();
+if (!patient) {
+showToast("Pasien belum dipilih.", "error");
+return;
+}
+
+const isSuperAdmin = userData.role === 'admin' && !userData.branchId;
+const branchToSave = isSuperAdmin ? selectedBranchId : (userData.branchId || patient.branchId);
+
+if (isSuperAdmin && branchToSave === 'all') {
+showToast('Silakan pilih cabang spesifik untuk menambahkan program.', 'error');
+return;
+}
+
+setIsLoading(true);
+try {
+const dataToSave = {
+...formData,
+patientUid: patient.uid,
+patientName: patient.name,
+status: 'Aktif',
+branchId: branchToSave,
+targets: targets.filter(t => t.name.trim() !== ''),
+};
+
+if (program) {
+await updateDoc(doc(db, "lifestylePrograms", program.id), dataToSave);
+showToast("Program berhasil diperbarui!", "success");
+await addAuditLog('Update Program Lifestyle', `Memperbarui program ${formData.programName} untuk ${patient.name}`, branchToSave);
+} else {
+await addDoc(collection(db, "lifestylePrograms"), { ...dataToSave, createdAt: Timestamp.now() });
+showToast("Program baru berhasil dibuat!", "success");
+await addAuditLog('Buat Program Lifestyle', `Membuat program ${formData.programName} untuk ${patient.name}`, branchToSave);
+}
+onClose();
+} catch (error) {
+console.error("Error saving lifestyle program:", error);
+showToast("Gagal menyimpan program.", "error");
+} finally {
+setIsLoading(false);
+}
+};
+
+return (
+<Modal isOpen={isOpen} onClose={onClose} title={program ? "Edit Program Lifestyle" : "Buat Program Lifestyle Baru"} size="lg">
+<form onSubmit={handleSubmit} className="space-y-4">
+<p className="text-sm text-slate-600">Program untuk: <span className="font-semibold">{patient?.name}</span></p>
+<div>
+<label className="block text-sm font-medium text-slate-700">Nama Program</label>
+<input type="text" value={formData.programName} onChange={(e) => setFormData({...formData, programName: e.target.value})} className="mt-1 w-full bg-slate-100 border-slate-300 rounded-md py-2 px-4" required />
+</div>
+<div>
+<label className="block text-sm font-medium text-slate-700">Deskripsi Singkat</label>
+<textarea value={formData.description} onChange={(e) => setFormData({...formData, description: e.target.value})} rows="2" className="mt-1 w-full bg-slate-100 border-slate-300 rounded-md py-2 px-4"></textarea>
+</div>
+<div className="grid grid-cols-2 gap-4">
+<div>
+<label className="block text-sm font-medium text-slate-700">Tanggal Mulai</label>
+<input type="date" value={formData.startDate} onChange={(e) => setFormData({...formData, startDate: e.target.value})} className="mt-1 w-full bg-slate-100 border-slate-300 rounded-md py-2 px-4" required />
+</div>
+<div>
+<label className="block text-sm font-medium text-slate-700">Tanggal Selesai</label>
+<input type="date" value={formData.endDate} onChange={(e) => setFormData({...formData, endDate: e.target.value})} className="mt-1 w-full bg-slate-100 border-slate-300 rounded-md py-2 px-4" required />
+</div>
+</div>
+<div className="p-4 border border-slate-200 rounded-md space-y-3">
+<h3 className="font-semibold text-slate-800 flex items-center gap-2"><Target size={18}/> Target Program</h3>
+{targets.map((target, index) => (
+<div key={index} className="grid grid-cols-1 md:grid-cols-8 gap-2 items-center">
+<input name="name" placeholder="Deskripsi Target" value={target.name} onChange={e => handleTargetChange(index, e)} className="md:col-span-5 w-full bg-slate-50 border-slate-300 rounded-md py-2 px-3 text-sm" />
+<select name="category" value={target.category} onChange={e => handleTargetChange(index, e)} className="md:col-span-2 w-full bg-slate-50 border-slate-300 rounded-md py-2 px-3 text-sm">
+<option>Diet</option>
+<option>Latihan Fisik</option>
+<option>Kebiasaan</option>
+<option>Lainnya</option>
+</select>
+<button type="button" onClick={() => handleRemoveTarget(index)} className="md:col-span-1 p-2 text-red-500 hover:bg-red-100 rounded-full justify-self-end"><Trash2 size={16}/></button>
+</div>
+))}
+<button type="button" onClick={handleAddTarget} className="text-sm text-blue-600 hover:underline flex items-center gap-1 font-semibold"><PlusCircle size={16}/> Tambah Target</button>
+</div>
+
+<div className="flex justify-end gap-3 pt-4">
+<button type="button" onClick={onClose} className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-md font-semibold">Batal</button>
+<button type="submit" disabled={isLoading} className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-md font-semibold flex items-center gap-2 disabled:bg-blue-400">
+{isLoading ? <><Loader2 size={18} className="animate-spin"/> Menyimpan...</> : <><Save size={18}/> Simpan Program</>}
+</button>
+</div>
+</form>
+</Modal>
+);
+};
+
+const AdminLifestylePanel = ({ showToast, userData, selectedBranchId }) => {
+const [patients, setPatients] = React.useState([]);
+const [selectedPatient, setSelectedPatient] = React.useState(null);
+const [programs, setPrograms] = React.useState([]);
+const [isLoading, setIsLoading] = React.useState(true);
+const [isProgramModalOpen, setIsProgramModalOpen] = React.useState(false);
+const [editingProgram, setEditingProgram] = React.useState(null);
+const [searchTerm, setSearchTerm] = React.useState('');
+const [isConfirmDeleteOpen, setIsConfirmDeleteOpen] = React.useState(false);
+const [programToDelete, setProgramToDelete] = React.useState(null);
+
+
+React.useEffect(() => {
+const q = query(collection(db, "users"), where("role", "==", "patient"));
+const unsubscribe = onSnapshot(q, (querySnapshot) => {
+let patientsData = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+patientsData.sort((a,b) => a.name.localeCompare(b.name)); // Pengurutan sisi klien
+setPatients(patientsData);
+setIsLoading(false);
+});
+return () => unsubscribe();
+}, []);
+
+React.useEffect(() => {
+if (!selectedPatient) {
+setPrograms([]);
+return;
+}
+const q = query(collection(db, "lifestylePrograms"), where("patientUid", "==", selectedPatient.uid));
+const unsubscribe = onSnapshot(q, (querySnapshot) => {
+let programsData = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+programsData.sort((a, b) => b.createdAt.toMillis() - a.createdAt.toMillis()); // Pengurutan sisi klien
+setPrograms(programsData);
+});
+return () => unsubscribe();
+}, [selectedPatient]);
+
+const handleAddProgram = () => { setEditingProgram(null); setIsProgramModalOpen(true); };
+const handleEditProgram = (program) => { setEditingProgram(program); setIsProgramModalOpen(true); };
+
+const handleDeleteClick = (program) => {
+setProgramToDelete(program);
+setIsConfirmDeleteOpen(true);
+};
+
+const handleDeleteConfirm = async () => {
+if (!programToDelete) return;
+try {
+await deleteDoc(doc(db, "lifestylePrograms", programToDelete.id));
+showToast("Program berhasil dihapus.", "success");
+await addAuditLog('Hapus Program Lifestyle', `Menghapus program: ${programToDelete.programName}`);
+} catch (error) {
+showToast("Gagal menghapus program.", "error");
+} finally {
+setIsConfirmDeleteOpen(false);
+setProgramToDelete(null);
+}
+};
+
+
+const filteredPatients = patients.filter(p =>
+p.name.toLowerCase().includes(searchTerm.toLowerCase())
+);
+
+return (
+<div className="p-4 sm:p-6 lg:p-8 text-slate-800">
+<h1 className="text-3xl font-bold">Pendampingan Healthy Lifestyle</h1>
+<p className="text-slate-500 mt-2">Buat dan kelola program gaya hidup sehat untuk pasien.</p>
+
+<div className="grid lg:grid-cols-3 gap-6 mt-6">
+<div className="bg-white p-4 rounded-lg border border-slate-200 shadow-md lg:col-span-1">
+<input type="text" placeholder="Cari Pasien..." value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} className="w-full pl-4 pr-4 py-2 bg-slate-100 rounded-md border border-slate-300 mb-4" />
+<ul className="space-y-2 max-h-[60vh] overflow-y-auto">
+{isLoading ? <li>Memuat...</li> : filteredPatients.map(patient => (
+<li key={patient.id} onClick={() => setSelectedPatient(patient)} className={`p-3 rounded-lg cursor-pointer ${selectedPatient?.id === patient.id ? 'bg-blue-100' : 'hover:bg-slate-100'}`}>
+<p className="font-semibold">{patient.name}</p>
+<p className="text-sm text-slate-500">{patient.email}</p>
+</li>
+))}
+</ul>
+</div>
+
+<div className="bg-white p-6 rounded-lg border border-slate-200 shadow-md lg:col-span-2">
+{selectedPatient ? (
+<>
+<div className="flex justify-between items-center mb-4">
+<h2 className="text-2xl font-bold">Program untuk {selectedPatient.name}</h2>
+<button onClick={handleAddProgram} className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-full font-semibold">
+<PlusCircle size={18}/> Buat Program Baru
+</button>
+</div>
+<div className="space-y-4 max-h-[60vh] overflow-y-auto">
+{programs.length > 0 ? programs.map(prog => (
+<div key={prog.id} className="p-4 border-l-4 border-teal-500 bg-teal-50 rounded-md">
+<div className="flex justify-between items-start">
+<div>
+<h3 className="font-bold text-lg text-teal-800">{prog.programName}</h3>
+<p className="text-sm text-slate-600 mb-2">{prog.startDate} - {prog.endDate}</p>
+<p className="mt-2 text-sm text-slate-700">{prog.description}</p>
+</div>
+<div className="flex gap-2">
+<button onClick={() => handleEditProgram(prog)} className="p-2 text-blue-600 hover:bg-blue-100 rounded-full"><Edit size={16}/></button>
+<button onClick={() => handleDeleteClick(prog)} className="p-2 text-red-600 hover:bg-red-100 rounded-full"><Trash2 size={16}/></button>
+</div>
+</div>
+<div className="mt-4 border-t pt-4">
+<h4 className="font-semibold text-sm">Target Program:</h4>
+<ul className="list-disc list-inside mt-2 space-y-1 text-sm">
+{prog.targets?.map((target, idx) => (
+<li key={idx}><strong>{target.category}:</strong> {target.name}</li>
+))}
+</ul>
+</div>
+</div>
+)) : <p className="text-slate-500 text-center p-8">Pasien ini belum memiliki program.</p>}
+</div>
+</>
+) : (
+<div className="text-center p-8 text-slate-500">Pilih pasien untuk melihat program mereka.</div>
+)}
+</div>
+</div>
+
+<LifestyleProgramFormModal isOpen={isProgramModalOpen} onClose={() => setIsProgramModalOpen(false)} showToast={showToast} patient={selectedPatient} program={editingProgram} userData={userData} selectedBranchId={selectedBranchId}/>
+
+<ConfirmationModal isOpen={isConfirmDeleteOpen} onClose={() => setIsConfirmDeleteOpen(false)} onConfirm={handleDeleteConfirm} message={`Anda yakin ingin menghapus program "${programToDelete?.programName}"?`} />
+</div>
+);
+};
+
+const PatientLifestylePanel = ({ user, showToast }) => {
+const [programs, setPrograms] = React.useState([]);
+const [isLoading, setIsLoading] = React.useState(true);
+
+React.useEffect(() => {
+if (!user) return;
+const q = query(collection(db, "lifestylePrograms"), where("patientUid", "==", user.uid));
+const unsubscribe = onSnapshot(q, (snapshot) => {
+let programsData = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+programsData.sort((a, b) => b.createdAt.toMillis() - a.createdAt.toMillis()); // Pengurutan sisi klien
+setPrograms(programsData);
+setIsLoading(false);
+});
+return () => unsubscribe();
+}, [user]);
+
+return (
+<div className="p-4 sm:p-6 lg:p-8 text-slate-800">
+<h1 className="text-3xl font-bold">Program Healthy Lifestyle Saya</h1>
+<p className="text-slate-500 mt-2">Lihat progres dan target program gaya hidup sehat Anda.</p>
+<div className="mt-6 space-y-6">
+{isLoading ? (
+<p>Memuat program Anda...</p>
+) : programs.length === 0 ? (
+<div className="text-center p-8 bg-white rounded-lg shadow-md border">
+<p className="text-slate-500">Anda belum terdaftar dalam program lifestyle apa pun.</p>
+</div>
+) : (
+programs.map(prog => (
+<div key={prog.id} className="p-6 bg-white rounded-lg shadow-md border">
+<h3 className="font-bold text-xl text-teal-800">{prog.programName}</h3>
+<p className="text-sm text-slate-600 mb-2">{prog.startDate} - {prog.endDate} | Status: <span className="font-semibold">{prog.status}</span></p>
+<p className="text-slate-700">{prog.description}</p>
+<div className="mt-4 border-t pt-4">
+<h4 className="font-semibold text-md flex items-center gap-2"><Target/> Target Program Anda:</h4>
+<ul className="list-disc list-inside mt-2 space-y-2 text-slate-800 pl-4">
+{prog.targets?.map((target, idx) => (
+<li key={idx}><strong>{target.category}:</strong> {target.name}</li>
+))}
+</ul>
+</div>
+</div>
+))
+)}
+</div>
+</div>
+);
+};
+
+// --- [START] MODUL TERAPI HBOT ---
+
+const HbotSessionFormModal = ({ isOpen, onClose, showToast, patient, session, userData, selectedBranchId }) => {
+const [formData, setFormData] = React.useState({ sessionDate: '', duration: '', pressure: '', notes: '' });
+const [isLoading, setIsLoading] = React.useState(false);
+
+React.useEffect(() => {
+if (session) {
+setFormData({
+sessionDate: session.sessionDate || '',
+duration: session.duration || '',
+pressure: session.pressure || '',
+notes: session.notes || '',
+});
+} else {
+setFormData({ sessionDate: '', duration: '60', pressure: '1.5', notes: '' });
+}
+}, [session, isOpen]);
+
+const handleSubmit = async (e) => {
+e.preventDefault();
+if (!patient) {
+showToast("Pasien belum dipilih.", "error");
+return;
+}
+
+const isSuperAdmin = userData.role === 'admin' && !userData.branchId;
+const branchToSave = isSuperAdmin ? selectedBranchId : (userData.branchId || patient.branchId);
+
+if (isSuperAdmin && branchToSave === 'all') {
+showToast('Silakan pilih cabang spesifik untuk menambahkan sesi.', 'error');
+return;
+}
+
+setIsLoading(true);
+try {
+const dataToSave = {
+...formData,
+patientUid: patient.uid,
+patientName: patient.name,
+branchId: branchToSave,
+therapistName: userData.name,
+};
+
+if (session) {
+await updateDoc(doc(db, "hbotSessions", session.id), dataToSave);
+showToast("Sesi HBOT berhasil diperbarui!", "success");
+await addAuditLog('Update Sesi HBOT', `Memperbarui sesi untuk ${patient.name}`, branchToSave);
+} else {
+await addDoc(collection(db, "hbotSessions"), { ...dataToSave, createdAt: Timestamp.now() });
+showToast("Sesi HBOT baru berhasil dicatat!", "success");
+await addAuditLog('Catat Sesi HBOT', `Mencatat sesi baru untuk ${patient.name}`, branchToSave);
+}
+onClose();
+} catch (error) {
+console.error("Error saving HBOT session:", error);
+showToast("Gagal menyimpan sesi.", "error");
+} finally {
+setIsLoading(false);
+}
+};
+
+return (
+<Modal isOpen={isOpen} onClose={onClose} title={session ? "Edit Sesi HBOT" : "Catat Sesi HBOT Baru"} size="lg">
+<form onSubmit={handleSubmit} className="space-y-4">
+<p className="text-sm text-slate-600">Sesi untuk: <span className="font-semibold">{patient?.name}</span></p>
+<div>
+<label className="block text-sm font-medium text-slate-700">Tanggal Sesi</label>
+<input type="date" value={formData.sessionDate} onChange={(e) => setFormData({...formData, sessionDate: e.target.value})} className="mt-1 w-full bg-slate-100 border-slate-300 rounded-md py-2 px-4" required />
+</div>
+<div className="grid grid-cols-2 gap-4">
+<div>
+<label className="block text-sm font-medium text-slate-700">Durasi (menit)</label>
+<input type="number" value={formData.duration} onChange={(e) => setFormData({...formData, duration: e.target.value})} className="mt-1 w-full bg-slate-100 border-slate-300 rounded-md py-2 px-4" required />
+</div>
+<div>
+<label className="block text-sm font-medium text-slate-700">Tekanan (ATA)</label>
+<input type="number" step="0.1" value={formData.pressure} onChange={(e) => setFormData({...formData, pressure: e.target.value})} className="mt-1 w-full bg-slate-100 border-slate-300 rounded-md py-2 px-4" required />
+</div>
+</div>
+<div>
+<label className="block text-sm font-medium text-slate-700">Catatan Terapis</label>
+<textarea value={formData.notes} onChange={(e) => setFormData({...formData, notes: e.target.value})} rows="3" className="mt-1 w-full bg-slate-100 border-slate-300 rounded-md py-2 px-4"></textarea>
+</div>
+<div className="flex justify-end gap-3 pt-4">
+<button type="button" onClick={onClose} className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-md font-semibold">Batal</button>
+<button type="submit" disabled={isLoading} className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-md font-semibold flex items-center gap-2 disabled:bg-blue-400">
+{isLoading ? <><Loader2 size={18} className="animate-spin"/> Menyimpan...</> : <><Save size={18}/> Simpan Sesi</>}
+</button>
+</div>
+</form>
+</Modal>
+);
+};
+
+
+const AdminHbotPanel = ({ showToast, userData, selectedBranchId }) => {
+const [patients, setPatients] = React.useState([]);
+const [selectedPatient, setSelectedPatient] = React.useState(null);
+const [sessions, setSessions] = React.useState([]);
+const [isLoading, setIsLoading] = React.useState(true);
+const [isSessionModalOpen, setIsSessionModalOpen] = React.useState(false);
+const [editingSession, setEditingSession] = React.useState(null);
+const [searchTerm, setSearchTerm] = React.useState('');
+const [isConfirmDeleteOpen, setIsConfirmDeleteOpen] = React.useState(false);
+const [sessionToDelete, setSessionToDelete] = React.useState(null);
+
+React.useEffect(() => {
+const q = query(collection(db, "users"), where("role", "==", "patient"));
+const unsubscribe = onSnapshot(q, (querySnapshot) => {
+let patientsData = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+patientsData.sort((a,b) => a.name.localeCompare(b.name)); // Pengurutan sisi klien
+setPatients(patientsData);
+setIsLoading(false);
+});
+return () => unsubscribe();
+}, []);
+
+React.useEffect(() => {
+if (!selectedPatient) {
+setSessions([]);
+return;
+}
+const q = query(collection(db, "hbotSessions"), where("patientUid", "==", selectedPatient.uid));
+const unsubscribe = onSnapshot(q, (querySnapshot) => {
+let sessionsData = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+sessionsData.sort((a, b) => new Date(b.sessionDate).getTime() - new Date(a.sessionDate).getTime()); // Pengurutan sisi klien
+setSessions(sessionsData);
+});
+return () => unsubscribe();
+}, [selectedPatient]);
+
+const handleAddSession = () => { setEditingSession(null); setIsSessionModalOpen(true); };
+const handleEditSession = (session) => { setEditingSession(session); setIsSessionModalOpen(true); };
+
+const handleDeleteClick = (session) => {
+setSessionToDelete(session);
+setIsConfirmDeleteOpen(true);
+};
+
+const handleDeleteConfirm = async () => {
+if (!sessionToDelete) return;
+try {
+await deleteDoc(doc(db, "hbotSessions", sessionToDelete.id));
+showToast("Sesi berhasil dihapus.", "success");
+await addAuditLog('Hapus Sesi HBOT', `Menghapus sesi HBOT pada ${sessionToDelete.sessionDate}`);
+} catch (error) {
+showToast("Gagal menghapus sesi.", "error");
+} finally {
+setIsConfirmDeleteOpen(false);
+setSessionToDelete(null);
+}
+};
+
+const filteredPatients = patients.filter(p =>
+p.name.toLowerCase().includes(searchTerm.toLowerCase())
+);
+
+return (
+<div className="p-4 sm:p-6 lg:p-8 text-slate-800">
+<h1 className="text-3xl font-bold">Manajemen Terapi HBOT</h1>
+<p className="text-slate-500 mt-2">Jadwalkan, catat, dan pantau sesi terapi HBOT untuk pasien.</p>
+
+<div className="grid lg:grid-cols-3 gap-6 mt-6">
+<div className="bg-white p-4 rounded-lg border border-slate-200 shadow-md lg:col-span-1">
+<input type="text" placeholder="Cari Pasien..." value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} className="w-full pl-4 pr-4 py-2 bg-slate-100 rounded-md border border-slate-300 mb-4" />
+<ul className="space-y-2 max-h-[60vh] overflow-y-auto">
+{isLoading ? <li>Memuat...</li> : filteredPatients.map(patient => (
+<li key={patient.id} onClick={() => setSelectedPatient(patient)} className={`p-3 rounded-lg cursor-pointer ${selectedPatient?.id === patient.id ? 'bg-blue-100' : 'hover:bg-slate-100'}`}>
+<p className="font-semibold">{patient.name}</p>
+<p className="text-sm text-slate-500">{patient.email}</p>
+</li>
+))}
+</ul>
+</div>
+
+<div className="bg-white p-6 rounded-lg border border-slate-200 shadow-md lg:col-span-2">
+{selectedPatient ? (
+<>
+<div className="flex justify-between items-center mb-4">
+<h2 className="text-2xl font-bold">Riwayat Sesi {selectedPatient.name}</h2>
+<button onClick={handleAddSession} className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-full font-semibold">
+<PlusCircle size={18}/> Catat Sesi Baru
+</button>
+</div>
+<div className="space-y-4 max-h-[60vh] overflow-y-auto">
+{sessions.length > 0 ? sessions.map(s => (
+<div key={s.id} className="p-4 border-l-4 border-indigo-500 bg-indigo-50 rounded-md">
+<div className="flex justify-between items-start">
+<div>
+<h3 className="font-bold text-lg text-indigo-800">Sesi {s.sessionDate}</h3>
+<p className="text-sm text-slate-600">Durasi: {s.duration} menit | Tekanan: {s.pressure} ATA</p>
+<p className="mt-2 text-sm text-slate-700"><strong>Catatan:</strong> {s.notes || '-'}</p>
+</div>
+<div className="flex gap-2">
+<button onClick={() => handleEditSession(s)} className="p-2 text-blue-600 hover:bg-blue-100 rounded-full"><Edit size={16}/></button>
+<button onClick={() => handleDeleteClick(s)} className="p-2 text-red-600 hover:bg-red-100 rounded-full"><Trash2 size={16}/></button>
+</div>
+</div>
+</div>
+)) : <p className="text-slate-500 text-center p-8">Pasien ini belum memiliki program.</p>}
+</div>
+</>
+) : (
+<div className="text-center p-8 text-slate-500">Pilih pasien untuk melihat riwayat terapi.</div>
+)}
+</div>
+</div>
+
+<HbotSessionFormModal isOpen={isSessionModalOpen} onClose={() => setIsSessionModalOpen(false)} showToast={showToast} patient={selectedPatient} session={editingSession} userData={userData} selectedBranchId={selectedBranchId} />
+<ConfirmationModal isOpen={isConfirmDeleteOpen} onClose={() => setIsConfirmDeleteOpen(false)} onConfirm={handleDeleteConfirm} message={`Anda yakin ingin menghapus sesi pada tanggal ${sessionToDelete?.sessionDate}?`} />
+</div>
+);
+};
+
+const PatientHbotHistoryPanel = ({ user }) => {
+const [sessions, setSessions] = React.useState([]);
+const [isLoading, setIsLoading] = React.useState(true);
+
+React.useEffect(() => {
+if (!user) return;
+const q = query(collection(db, "hbotSessions"), where("patientUid", "==", user.uid));
+const unsubscribe = onSnapshot(q, (snapshot) => {
+let sessionsData = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+sessionsData.sort((a,b) => new Date(b.sessionDate).getTime() - new Date(a.sessionDate).getTime()); // Pengurutan sisi klien
+setSessions(sessionsData);
+setIsLoading(false);
+});
+return () => unsubscribe();
+}, [user]);
+
+return (
+<div className="p-4 sm:p-6 lg:p-8 text-slate-800">
+<h1 className="text-3xl font-bold">Riwayat Terapi HBOT Saya</h1>
+<p className="text-slate-500 mt-2">Berikut adalah riwayat sesi terapi Hyperbaric Oxygen Therapy (HBOT) Anda.</p>
+<div className="mt-6 space-y-4">
+{isLoading ? (
+<p>Memuat riwayat...</p>
+) : sessions.length === 0 ? (
+<div className="text-center p-8 bg-white rounded-lg shadow-md border">
+<p className="text-slate-500">Anda belum memiliki riwayat sesi terapi HBOT.</p>
+</div>
+) : (
+sessions.map(s => (
+<div key={s.id} className="p-6 bg-white rounded-lg shadow-md border border-l-4 border-indigo-500">
+<h3 className="font-bold text-xl text-indigo-800">Sesi pada {s.sessionDate}</h3>
+<p className="text-sm text-slate-600 mb-2">
+Durasi: <span className="font-semibold">{s.duration} menit</span> |
+Tekanan: <span className="font-semibold">{s.pressure} ATA</span>
+</p>
+<p className="mt-2 text-slate-700 bg-slate-50 p-3 rounded-md"><strong>Catatan Terapis:</strong> {s.notes || 'Tidak ada catatan.'}</p>
+</div>
+))
+)}
+</div>
+</div>
+);
+};
+
+// --- [END] MODUL TERAPI HBOT ---
+
+
+const EMRPanel = ({ showToast, userData, selectedBranchId }) => {
+const [patients, setPatients] = React.useState([]);
+const [selectedPatient, setSelectedPatient] = React.useState(null);
+const [emrData, setEmrData] = React.useState([]);
+const [isLoading, setIsLoading] = React.useState(true);
+const [isEMRModalOpen, setIsEMRModalOpen] = React.useState(false);
+const [searchTerm, setSearchTerm] = React.useState('');
+
+React.useEffect(() => {
+const q = query(collection(db, "users"), where("role", "==", "patient"));
+const unsubscribe = onSnapshot(q, (querySnapshot) => {
+let patientsData = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+patientsData.sort((a,b) => a.name.localeCompare(b.name)); // Pengurutan sisi klien
+setPatients(patientsData);
+setIsLoading(false);
+});
+return () => unsubscribe();
+}, []);
+
+const fetchEmrData = (patientUid) => {
+const baseQuery = collection(db, "encounters");
+let q;
+const patientFilter = where("patientUid", "==", patientUid);
+
+// Menyesuaikan query berdasarkan peran pengguna
+if (userData.role === 'central_doctor' || userData.role === 'doctor') {
+q = query(baseQuery, patientFilter);
+} else if (userData.branchId) {
+q = query(baseQuery, patientFilter, where("branchId", "==", userData.branchId));
+} else {
+if (selectedBranchId === 'all') {
+q = query(baseQuery, patientFilter);
+} else {
+q = query(baseQuery, patientFilter, where("branchId", "==", selectedBranchId));
+}
+}
+// Menghapus orderBy dari kueri Firestore dan mengurutkan secara manual
+const unsubscribe = onSnapshot(q, async (querySnapshot) => {
+let data = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+data.sort((a, b) => b.createdAt.toMillis() - a.createdAt.toMillis()); // Pengurutan sisi klien
+
+const updatedData = await Promise.all(data.map(async record => {
+const prescriptionsQuery = query(collection(db, "prescriptions"), where("encounterId", "==", record.id));
+const prescriptionsSnapshot = await getDocs(prescriptionsQuery);
+const prescriptions = prescriptionsSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+return { ...record, prescriptions };
+}));
+setEmrData(updatedData);
+});
+return unsubscribe;
+};
+
+const handlePatientSelect = (patient) => {
+setSelectedPatient(patient);
+fetchEmrData(patient.uid);
+};
+
+const filteredPatients = patients.filter(p =>
+p.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+p.email.toLowerCase().includes(searchTerm.toLowerCase())
+);
+
+return (
+<div className="p-4 sm:p-6 lg:p-8 text-slate-800">
+<h1 className="text-3xl font-bold">Manajemen Rekam Medis</h1>
+<p className="text-slate-500 mt-2">Pilih pasien untuk melihat atau menambahkan catatan klinis.</p>
+
+<div className="grid lg:grid-cols-3 gap-6 mt-6">
+<div className="bg-white p-4 rounded-lg border border-slate-200 shadow-md lg:col-span-1">
+<div className="mb-4">
+<div className="relative">
+<Search size={20} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"/>
+<input
+type="text"
+placeholder="Cari Pasien..."
+value={searchTerm}
+onChange={(e) => setSearchTerm(e.target.value)}
+className="w-full pl-10 pr-4 py-2 bg-slate-100 rounded-md border border-slate-300"
+/>
+</div>
+</div>
+<ul className="space-y-2 max-h-[60vh] overflow-y-auto">
+{isLoading ? (
+<li className="text-center p-4 text-slate-500">Memuat pasien...</li>
+) : filteredPatients.length === 0 ? (
+<li className="text-center p-4 text-slate-500">Tidak ada pasien yang ditemukan.</li>
+) : (
+filteredPatients.map(patient => (
+<li
+key={patient.id}
+onClick={() => handlePatientSelect(patient)}
+className={`p-3 rounded-lg cursor-pointer transition-colors flex items-center gap-4 ${selectedPatient?.id === patient.id ? 'bg-blue-100 text-blue-700' : 'hover:bg-slate-100'}`}
+>
+<div className="w-10 h-10 bg-blue-500 rounded-full flex items-center justify-center text-white font-semibold">{patient.name.charAt(0)}</div>
+<div>
+<p className="font-semibold">{patient.name}</p>
+<p className="text-sm text-slate-500">{patient.email}</p>
+</div>
+</li>
+))
+)}
+</ul>
+</div>
+
+<div className="bg-white p-6 rounded-lg border border-slate-200 shadow-md lg:col-span-2">
+{selectedPatient ? (
+<>
+<div className="flex justify-between items-center mb-4">
+<div>
+<h2 className="text-2xl font-bold">Riwayat Kunjungan {selectedPatient.name}</h2>
+<p className="text-slate-500 mt-1">Total {emrData.length} catatan medis.</p>
+</div>
+{(userData.role === 'doctor' || userData.role === 'admin' || userData.role === 'central_doctor') && (
+<button onClick={() => setIsEMRModalOpen(true)} className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-full font-semibold transition-colors">
+<PlusCircle size={18}/> Tambah Catatan
+</button>
+)}
+</div>
+<div className="space-y-4 max-h-[60vh] overflow-y-auto">
+{emrData.length > 0 ? (
+emrData.map(record => (
+<div key={record.id} className="p-4 border-l-4 border-green-500 bg-green-50 rounded-md shadow-sm">
+<div className="flex justify-between items-center">
+<p className="font-semibold">Catatan Kunjungan - {new Date(record.createdAt.seconds * 1000).toLocaleDateString('id-ID')}</p>
+<p className="text-sm text-slate-500">Oleh: {record.doctorName}</p>
+</div>
+<p className="mt-2 text-sm text-slate-700">**S:** {record.subjective}</p>
+<p className="text-sm text-slate-700">**O:** {record.objective}</p>
+<p className="text-sm text-slate-700">**A:** {record.assessment}</p>
+<p className="text-sm text-slate-700">**P:** {record.plan}</p>
+
+{record.labResults && record.labResults.length > 0 && (
+<div className="mt-4 border-t pt-4">
+<p className="font-bold text-sm">Hasil Laboratorium:</p>
+<table className="w-full text-left text-sm mt-2">
+<thead className="bg-slate-100">
+<tr>
+<th className="p-2 font-semibold">Tes</th>
+<th className="p-2 font-semibold">Hasil</th>
+<th className="p-2 font-semibold">Satuan</th>
+<th className="p-2 font-semibold">Rentang Normal</th>
+</tr>
+</thead>
+<tbody>
+{record.labResults.map((lab, index) => (
+<tr key={index} className="border-b">
+<td className="p-2">{lab.testName}</td>
+<td className="p-2">{lab.result}</td>
+<td className="p-2">{lab.unit}</td>
+<td className="p-2">{lab.referenceRange}</td>
+</tr>
+))}
+</tbody>
+</table>
+</div>
+)}
+
+{record.labFileUrl && (
+<div className="mt-4">
+<a href={record.labFileUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 px-3 py-1 bg-blue-100 text-blue-700 rounded-full font-semibold text-sm hover:bg-blue-200">
+<Download size={14}/> Unduh Lampiran Lab
+</a>
+</div>
+)}
+
+{record.prescriptions && record.prescriptions.length > 0 && (
+<div className="mt-4 border-t pt-4">
+<p className="font-bold">Resep:</p>
+{record.prescriptions.map(p => (
+<div key={p.id} className="mt-2 p-3 bg-blue-50 border border-blue-200 rounded-md">
+<p className="text-sm text-slate-700 font-semibold">{p.itemName} ({p.quantity} {p.unit})</p>
+<p className="text-xs mt-1 text-slate-600">Dosis: {p.dosage}</p>
+<p className="text-xs mt-1 text-slate-600">Status: <span className={`font-semibold ${p.status === 'Divalidasi' ? 'text-green-600' : 'text-orange-600'}`}>{p.status}</span></p>
+</div>
+))}
+</div>
+)}
+</div>
+))
+) : (
+<div className="text-center p-8 text-slate-500">Pasien ini belum memiliki riwayat kunjungan.</div>
+)}
+</div>
+</>
+) : (
+<div className="text-center p-8 text-slate-500">Pilih pasien dari daftar di samping untuk melihat riwayat medis mereka.</div>
+)}
+</div>
+</div>
+
+<EMRFormModal
+isOpen={isEMRModalOpen}
+onClose={() => setIsEMRModalOpen(false)}
+patient={selectedPatient}
+doctorName={userData?.name || 'Dokter'}
+showToast={showToast}
+userData={userData}
+selectedBranchId={selectedBranchId}
+/>
+</div>
+);
+};
+const EMRFormModal = ({ isOpen, onClose, patient, doctorName, showToast, userData, selectedBranchId }) => {
+const [formData, setFormData] = React.useState({ subjective: '', objective: '', assessment: '', plan: '' });
+const [prescriptions, setPrescriptions] = React.useState([{ itemId: '', quantity: '', dosage: '' }]);
+const [inventoryItems, setInventoryItems] = React.useState([]);
+const [hasPrescription, setHasPrescription] = React.useState(false);
+const [isLoading, setIsLoading] = React.useState(false);
+
+// State baru untuk Lab
+const [labResults, setLabResults] = React.useState([{ testName: '', result: '', unit: '', referenceRange: '' }]);
+const [hasLabResults, setHasLabResults] = React.useState(false);
+const [labFile, setLabFile] = React.useState(null);
+const labFileInputRef = React.useRef(null);
+
+React.useEffect(() => {
+if (isOpen) {
+const fetchInventory = async () => {
+try {
+const q = collection(db, "inventory");
+const querySnapshot = await getDocs(q);
+let items = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+items.sort((a,b) => a.name.localeCompare(b.name)); // Pengurutan sisi klien
+setInventoryItems(items);
+} catch (error) {
+console.error("Error fetching inventory:", error);
+showToast("Gagal memuat data obat.", "error");
+}
+};
+fetchInventory();
+} else {
+// Reset semua state saat modal ditutup
+setFormData({ subjective: '', objective: '', assessment: '', plan: '' });
+setPrescriptions([{ itemId: '', quantity: '', dosage: '' }]);
+setHasPrescription(false);
+setLabResults([{ testName: '', result: '', unit: '', referenceRange: '' }]);
+setHasLabResults(false);
+setLabFile(null);
+}
+}, [isOpen, showToast]);
+
+// Handler untuk resep
+const handlePrescriptionChange = (index, event) => {
+const values = [...prescriptions];
+const { name, value } = event.target;
+values[index][name] = value;
+if (name === 'itemId') {
+const selectedItem = inventoryItems.find(item => item.id === value);
+if (selectedItem) {
+values[index].itemName = selectedItem.name;
+values[index].unit = selectedItem.unit;
+}
+}
+setPrescriptions(values);
+};
+const handleAddPrescription = () => setPrescriptions([...prescriptions, { itemId: '', quantity: '', dosage: '' }]);
+const handleRemovePrescription = (index) => {
+const values = [...prescriptions];
+values.splice(index, 1);
+setPrescriptions(values);
+};
+
+// Handler baru untuk hasil lab
+const handleLabChange = (index, event) => {
+const values = [...labResults];
+values[index][event.target.name] = event.target.value;
+setLabResults(values);
+};
+const handleAddLabResult = () => setLabResults([...labResults, { testName: '', result: '', unit: '', referenceRange: '' }]);
+const handleRemoveLabResult = (index) => {
+const values = [...labResults];
+values.splice(index, 1);
+setLabResults(values);
+};
+const handleLabFileChange = (e) => {
+if (e.target.files[0]) {
+setLabFile(e.target.files[0]);
+}
+};
+
+
+const handleSubmit = async (e) => {
+e.preventDefault();
+
+const isSuperAdmin = userData.role === 'admin' && !userData.branchId;
+const branchToSave = isSuperAdmin ? selectedBranchId : (userData.branchId || 'unknown');
+
+if (isSuperAdmin && branchToSave === 'all') {
+showToast('Silakan pilih cabang spesifik untuk menambahkan data EMR.', 'error');
+return;
+}
+
+setIsLoading(true);
+try {
+let labFileUrl = '';
+// 1. Upload file lab jika ada
+if (labFile) {
+const storageRef = ref(storage, `lab_attachments/${patient.uid}/${Date.now()}_${labFile.name}`);
+const snapshot = await uploadBytes(storageRef, labFile);
+labFileUrl = await getDownloadURL(snapshot.ref);
+}
+
+// 2. Siapkan data utama encounter
+const encounterData = {
+patientUid: patient.uid,
+patientName: patient.name,
+doctorName: doctorName,
+...formData,
+branchId: branchToSave,
+createdAt: Timestamp.now(),
+...(hasLabResults && { labResults: labResults.filter(lr => lr.testName) }),
+...(labFileUrl && { labFileUrl })
+};
+const encounterDocRef = await addDoc(collection(db, 'encounters'), encounterData);
+await addAuditLog('Tambah EMR', `Menambahkan catatan medis untuk pasien: ${patient.name}`, branchToSave);
+
+// 3. Simpan resep jika ada
+if (hasPrescription && prescriptions.length > 0) {
+const newPrescriptions = prescriptions
+.filter(p => p.itemId && p.quantity && p.dosage)
+.map(p => ({
+...p,
+patientUid: patient.uid,
+patientName: patient.name,
+encounterId: encounterDocRef.id,
+branchId: branchToSave,
+status: 'Menunggu Validasi',
+createdAt: Timestamp.now()
+}));
+
+const batch = writeBatch(db);
+for (const pres of newPrescriptions) {
+const presRef = doc(collection(db, "prescriptions"));
+batch.set(presRef, pres);
+}
+await batch.commit();
+
+await addAuditLog('Tambah Resep', `Menambahkan ${newPrescriptions.length} resep untuk pasien: ${patient.name}`, branchToSave);
+}
+
+showToast("Catatan medis berhasil ditambahkan!", "success");
+onClose();
+} catch (error) {
+console.error("Error saving EMR:", error);
+showToast("Gagal menyimpan catatan medis. Coba lagi.", "error");
+} finally {
+setIsLoading(false);
+}
+};
+
+return (
+<Modal isOpen={isOpen} onClose={onClose} title={`Tambah Catatan Medis untuk ${patient?.name}`} size="lg">
+<form onSubmit={handleSubmit} className="space-y-4">
+{/* Bagian SOAP */}
+<div>
+<label className="block text-sm font-medium text-slate-700">Subjektif (Keluhan Pasien)</label>
+<textarea value={formData.subjective} onChange={(e) => setFormData({...formData, subjective: e.target.value})} rows="2" className="mt-1 w-full bg-slate-100 border-slate-300 rounded-md py-2 px-4 focus:ring-2 focus:ring-blue-500 focus:outline-none" required></textarea>
+</div>
+<div>
+<label className="block text-sm font-medium text-slate-700">Objektif (Hasil Pemeriksaan)</label>
+<textarea value={formData.objective} onChange={(e) => setFormData({...formData, objective: e.target.value})} rows="2" className="mt-1 w-full bg-slate-100 border-slate-300 rounded-md py-2 px-4 focus:ring-2 focus:ring-blue-500 focus:outline-none" required></textarea>
+</div>
+<div>
+<label className="block text-sm font-medium text-slate-700">Asesmen (Diagnosis)</label>
+<textarea value={formData.assessment} onChange={(e) => setFormData({...formData, assessment: e.target.value})} rows="2" className="mt-1 w-full bg-slate-100 border-slate-300 rounded-md py-2 px-4 focus:ring-2 focus:ring-blue-500 focus:outline-none" required></textarea>
+</div>
+<div>
+<label className="block text-sm font-medium text-slate-700">Plan (Rencana Terapi)</label>
+<textarea value={formData.plan} onChange={(e) => setFormData({...formData, plan: e.target.value})} rows="2" className="mt-1 w-full bg-slate-100 border-slate-300 rounded-md py-2 px-4 focus:ring-2 focus:ring-blue-500 focus:outline-none" required></textarea>
+</div>
+
+{/* Bagian Laboratorium */}
+<div className="flex items-center gap-2 pt-2">
+<input type="checkbox" checked={hasLabResults} onChange={(e) => setHasLabResults(e.target.checked)} id="hasLab" className="h-4 w-4 text-blue-600 focus:ring-blue-500 border-slate-300 rounded" />
+<label htmlFor="hasLab" className="text-sm font-medium text-slate-700">Tambah Hasil Laboratorium</label>
+</div>
+{hasLabResults && (
+<div className="p-4 border border-slate-200 rounded-md space-y-3">
+<h3 className="font-semibold text-slate-800">Detail Hasil Lab</h3>
+{labResults.map((lab, index) => (
+<div key={index} className="grid grid-cols-1 md:grid-cols-10 gap-2 items-center">
+<input name="testName" placeholder="Nama Tes" value={lab.testName} onChange={e => handleLabChange(index, e)} className="md:col-span-3 w-full bg-slate-50 border-slate-300 rounded-md py-2 px-3 text-sm" />
+<input name="result" placeholder="Hasil" value={lab.result} onChange={e => handleLabChange(index, e)} className="md:col-span-2 w-full bg-slate-50 border-slate-300 rounded-md py-2 px-3 text-sm" />
+<input name="unit" placeholder="Satuan" value={lab.unit} onChange={e => handleLabChange(index, e)} className="md:col-span-2 w-full bg-slate-50 border-slate-300 rounded-md py-2 px-3 text-sm" />
+<input name="referenceRange" placeholder="Rentang Normal" value={lab.referenceRange} onChange={e => handleLabChange(index, e)} className="md:col-span-2 w-full bg-slate-50 border-slate-300 rounded-md py-2 px-3 text-sm" />
+<button type="button" onClick={() => handleRemoveLabResult(index)} className="md:col-span-1 p-2 text-red-500 hover:bg-red-100 rounded-full"><Trash2 size={16}/></button>
+</div>
+))}
+<button type="button" onClick={handleAddLabResult} className="text-sm text-blue-600 hover:underline flex items-center gap-1 font-semibold"><PlusCircle size={16}/> Tambah Baris</button>
+<div className="pt-2">
+<label className="block text-sm font-medium text-slate-700 mb-1">Unggah Lampiran (Opsional)</label>
+<input type="file" onChange={handleLabFileChange} ref={labFileInputRef} className="text-sm text-slate-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"/>
+{labFile && <span className="text-xs text-slate-500 ml-2">{labFile.name}</span>}
+</div>
+</div>
+)}
+
+
+{/* Bagian Resep */}
+<div className="flex items-center gap-2 pt-2">
+<input type="checkbox" checked={hasPrescription} onChange={(e) => setHasPrescription(e.target.checked)} id="hasPrescription" className="h-4 w-4 text-blue-600 focus:ring-blue-500 border-slate-300 rounded" />
+<label htmlFor="hasPrescription" className="text-sm font-medium text-slate-700">Buat Resep / Jurnal</label>
+</div>
+{hasPrescription && (
+<div className="p-4 border border-slate-200 rounded-md space-y-3">
+{prescriptions.map((pres, index) => (
+<div key={index} className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center">
+<select name="itemId" value={pres.itemId} onChange={e => handlePrescriptionChange(index, e)} className="md:col-span-4 w-full bg-slate-50 border-slate-300 rounded-md py-2 px-3 text-sm" required>
+<option value="">-- Pilih Item --</option>
+{inventoryItems.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+</select>
+<input name="quantity" type="number" placeholder="Jumlah" value={pres.quantity} onChange={e => handlePrescriptionChange(index, e)} className="md:col-span-2 w-full bg-slate-50 border-slate-300 rounded-md py-2 px-3 text-sm" required />
+<input name="dosage" placeholder="Dosis" value={pres.dosage} onChange={e => handlePrescriptionChange(index, e)} className="md:col-span-5 w-full bg-slate-50 border-slate-300 rounded-md py-2 px-3 text-sm" required />
+<button type="button" onClick={() => handleRemovePrescription(index)} className="md:col-span-1 p-2 text-red-500 hover:bg-red-100 rounded-full"><Trash2 size={16}/></button>
+</div>
+))}
+<button type="button" onClick={handleAddPrescription} className="text-sm text-blue-600 hover:underline flex items-center gap-1 font-semibold"><PlusCircle size={16}/> Tambah Resep</button>
+</div>
+)}
+
+{/* Tombol Aksi */}
+<div className="flex justify-end gap-3 pt-4">
+<button type="button" onClick={onClose} className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-md font-semibold">Batal</button>
+<button type="submit" disabled={isLoading} className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-md font-semibold flex items-center gap-2 disabled:bg-blue-400">
+{isLoading ? <><Loader2 size={18} className="animate-spin"/> Menyimpan...</> : <><Save size={18}/> Simpan</>}
+</button>
+</div>
+</form>
+</Modal>
+);
+};
+const AdminPatientsPanel = ({ showToast, selectedBranchId, userData }) => {
+const [patients, setPatients] = React.useState([]);
+const [isLoading, setIsLoading] = React.useState(true);
+React.useEffect(() => {
+const baseQuery = collection(db, "users");
+let q = query(baseQuery, where("role", "==", "patient"));
+
+// Memfilter pasien berdasarkan cabang
+if (userData.branchId) {
+q = query(baseQuery, where("role", "==", "patient"), where("branchId", "==", userData.branchId));
+} else if (selectedBranchId !== 'all') {
+q = query(baseQuery, where("role", "==", "patient"), where("branchId", "==", selectedBranchId));
+}
+
+// Menghapus orderBy dari kueri dan mengurutkan secara manual
+const unsubscribe = onSnapshot(q, (querySnapshot) => {
+let patientsData = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+patientsData.sort((a, b) => b.createdAt?.toMillis() - a.createdAt?.toMillis());
+setPatients(patientsData);
+setIsLoading(false);
+}, (error) => {
+console.error("Error fetching patients:", error);
+setIsLoading(false);
+});
+return () => unsubscribe();
+}, [selectedBranchId, userData]);
+return (
+<div className="p-4 sm:p-6 lg:p-8 text-slate-800">
+<div className="mb-6">
+<h1 className="text-3xl font-bold">Manajemen Pasien</h1>
+<p className="text-slate-500 mt-1">Lihat daftar pasien yang terdaftar di klinik.</p>
+</div>
+<div className="bg-white rounded-lg shadow-md border border-slate-200 overflow-x-auto">
+<table className="w-full text-left">
+<thead className="bg-slate-50">
+<tr>
+<th className="p-4 font-semibold">Nama Pasien</th>
+<th className="p-4 font-semibold">Email</th>
+<th className="p-4 font-semibold">Telepon</th>
+<th className="p-4 font-semibold">Tanggal Lahir</th>
+<th className="p-4 font-semibold">Tanggal Bergabung</th>
+</tr>
+</thead>
+<tbody>
+{isLoading ? (
+<tr><td colSpan="5" className="text-center p-8">Memuat data pasien...</td></tr>
+) : patients.length === 0 ? (
+<tr><td colSpan="5" className="text-center p-8">Belum ada pasien terdaftar.</td></tr>
+) : (
+patients.map(patient => (
+<tr key={patient.id} className="border-t border-slate-200 hover:bg-slate-50">
+<td className="p-4 font-semibold flex items-center gap-3">
+<img src={patient.photoURL || `https://placehold.co/40x40/00a499/FFFFFF?text=${patient.name.charAt(0)}`} alt={patient.name} className="w-10 h-10 rounded-full object-cover"/>
+{patient.name}
+</td>
+<td className="p-4 text-slate-600">{patient.email}</td>
+<td className="p-4 text-slate-600">{patient.phone || '-'}</td>
+<td className="p-4 text-slate-600">{patient.dob || '-'}</td>
+<td className="p-4 text-slate-600">
+{patient.createdAt ? patient.createdAt.toDate().toLocaleDateString('id-ID') : 'N/A'}
+</td>
+</tr>
+))
+)}
+</tbody>
+</table>
+</div>
+</div>
+);
+};
+const AdminAppointmentsPanel = ({ showToast, selectedBranchId, dateRange, userData }) => {
+const [appointments, setAppointments] = React.useState([]);
+const [isLoading, setIsLoading] = React.useState(true);
+
+React.useEffect(() => {
+const { startDate, endDate } = dateRange;
+const startTimestamp = Timestamp.fromDate(startDate);
+const endTimestamp = Timestamp.fromDate(endDate);
+
+const baseQuery = collection(db, "appointments");
+let q;
+
+if (userData.branchId) {
+// Admin cabang hanya melihat data di cabangnya
+q = query(baseQuery, where("branchId", "==", userData.branchId), where("createdAt", ">=", startTimestamp), where("createdAt", "<=", endTimestamp));
+} else if (selectedBranchId !== 'all') {
+// Super Admin melihat data dari cabang yang dipilih
+q = query(baseQuery, where("branchId", "==", selectedBranchId), where("createdAt", ">=", startTimestamp), where("createdAt", "<=", endTimestamp));
+} else {
+// Super Admin melihat semua data
+q = query(baseQuery, where("createdAt", ">=", startTimestamp), where("createdAt", "<=", endTimestamp));
+}
+
+// Menghapus orderBy dari kueri dan mengurutkan secara manual
+const unsubscribe = onSnapshot(q, (querySnapshot) => {
+let appointmentsData = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+appointmentsData.sort((a, b) => b.createdAt.toMillis() - a.createdAt.toMillis());
+setAppointments(appointmentsData);
+setIsLoading(false);
+});
+return () => unsubscribe();
+}, [selectedBranchId, dateRange, userData]);
+
+const handleUpdateStatus = async (id, newStatus) => {
+try {
+await updateDoc(doc(db, "appointments", id), { status: newStatus });
+showToast(`Status janji temu berhasil diubah menjadi "${newStatus}".`, "success");
+await addAuditLog('Update Status Janji Temu', `Mengubah status janji temu ${id} menjadi ${newStatus}`);
+} catch (error) {
+console.error("Error updating appointment status:", error);
+showToast("Gagal memperbarui status janji temu.", "error");
+}
+};
+
+return (
+<div className="p-4 sm:p-6 lg:p-8 text-slate-800">
+<div className="mb-6">
+<h1 className="text-3xl font-bold">Manajemen Janji Temu</h1>
+<p className="text-slate-500 mt-1">Kelola semua janji temu pasien.</p>
+</div>
+<div className="bg-white rounded-lg shadow-md border border-slate-200 overflow-x-auto">
+<table className="w-full text-left">
+<thead className="bg-slate-50">
+<tr>
+<th className="p-4 font-semibold">Pasien</th>
+<th className="p-4 font-semibold">Dokter</th>
+<th className="p-4 font-semibold">Tanggal & Waktu</th>
+<th className="p-4 font-semibold">Status</th>
+<th className="p-4 font-semibold">Aksi</th>
+</tr>
+</thead>
+<tbody>
+{isLoading ? (
+<tr><td colSpan="5" className="text-center p-8">Memuat data janji temu...</td></tr>
+) : appointments.length === 0 ? (
+<tr><td colSpan="5" className="text-center p-8">Belum ada janji temu.</td></tr>
+) : (
+appointments.map(app => (
+<tr key={app.id} className="border-t border-slate-200 hover:bg-slate-50">
+<td className="p-4 font-semibold">{app.patientName}</td>
+<td className="p-4 text-slate-600">{app.doctorName}</td>
+<td className="p-4 text-slate-600">{app.date} pukul {app.time}</td>
+<td className="p-4"><span className="px-2 py-1 text-xs font-semibold text-blue-800 bg-blue-100 rounded-full">{app.status}</span></td>
+<td className="p-4">
+<div className="flex gap-2">
+{app.status === 'Menunggu Konfirmasi' && (
+<>
+<button onClick={() => handleUpdateStatus(app.id, 'Terkonfirmasi')} className="px-3 py-1 text-sm bg-green-600 hover:bg-green-700 text-white rounded-full">Konfirmasi</button>
+<button onClick={() => handleUpdateStatus(app.id, 'Dibatalkan')} className="px-3 py-1 text-sm bg-red-600 hover:bg-red-700 text-white rounded-full">Batalkan</button>
+</>
+)}
+</div>
+</td>
+</tr>
+))
+)}
+</tbody>
+</table>
+</div>
+</div>
+);
+};
+const AppointmentForm = ({ user, userData, setView, showToast }) => {
+const [doctors, setDoctors] = React.useState([]);
+const [selectedDoctor, setSelectedDoctor] = React.useState('');
+const [date, setDate] = React.useState('');
+const [time, setTime] = React.useState('');
+const [isLoading, setIsLoading] = React.useState(false);
+
+React.useEffect(() => {
+const q = collection(db, "doctors");
+const unsubscribe = onSnapshot(q, (querySnapshot) => {
+let docsData = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+docsData.sort((a, b) => a.name.localeCompare(b.name)); // Pengurutan sisi klien
+setDoctors(docsData);
+});
+return () => unsubscribe();
+}, []);
+
+const handleSubmit = async (e) => {
+e.preventDefault();
+if (!selectedDoctor || !date || !time) {
+showToast("Harap lengkapi semua data.", "error");
+return;
+}
+
+setIsLoading(true);
+try {
+const doctorData = doctors.find(doc => doc.id === selectedDoctor);
+const appointmentData = {
+patientUid: user.uid,
+patientName: userData.name,
+doctorUid: doctorData.uid, // Simpan UID dokter dari data user, bukan ID dokumen
+doctorName: doctorData.name,
+date,
+time,
+status: 'Menunggu Konfirmasi',
+branchId: doctorData.branchId || 'unknown',
+createdAt: Timestamp.now()
+};
+await addDoc(collection(db, 'appointments'), appointmentData);
+showToast("Janji temu berhasil dibuat! Menunggu konfirmasi admin.", "success");
+await addAuditLog('Buat Janji Temu', `Membuat janji temu dengan Dr. ${doctorData.name}`);
+setView('patient-dashboard');
+} catch (error) {
+console.error("Error creating appointment:", error);
+showToast("Gagal membuat janji temu. Coba lagi.", "error");
+} finally {
+setIsLoading(false);
+}
+};
+
+return (
+<div className="p-4 sm:p-6 lg:p-8 text-slate-800">
+<h1 className="text-3xl font-bold">Buat Janji Temu</h1>
+<p className="text-slate-500 mt-2">Pilih dokter dan jadwal yang tersedia.</p>
+<div className="bg-white p-6 rounded-lg border border-slate-200 shadow-md mt-8 max-w-xl mx-auto">
+<form onSubmit={handleSubmit} className="space-y-4">
+<div>
+<label className="block text-sm font-medium text-slate-700">Pilih Dokter</label>
+<select
+value={selectedDoctor}
+onChange={(e) => setSelectedDoctor(e.target.value)}
+className="mt-1 w-full bg-slate-100 border-slate-300 rounded-md py-2 px-4 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+required
+>
+<option value="">-- Pilih Dokter --</option>
+{doctors.map(doctor => (
+<option key={doctor.id} value={doctor.id}>Dr. {doctor.name} ({doctor.specialty})</option>
+))}
+</select>
+</div>
+<div>
+<label className="block text-sm font-medium text-slate-700">Tanggal</label>
+<input
+type="date"
+value={date}
+onChange={(e) => setDate(e.target.value)}
+className="mt-1 w-full bg-slate-100 border-slate-300 rounded-md py-2 px-4 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+required
+/>
+</div>
+<div>
+<label className="block text-sm font-medium text-slate-700">Waktu</label>
+<input
+type="time"
+value={time}
+onChange={(e) => setTime(e.target.value)}
+className="mt-1 w-full bg-slate-100 border-slate-300 rounded-md py-2 px-4 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+required
+/>
+</div>
+<button
+type="submit"
+disabled={isLoading}
+className="w-full py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-md font-semibold transition-colors disabled:bg-blue-400 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+>
+{isLoading ? <><Loader2 size={18} className="animate-spin"/> Mengirim...</> : <><Save size={18}/> Buat Janji Temu</>}
+</button>
+</form>
+</div>
+</div>
+);
+};
+const MedicalHistory = ({ user }) => {
+const [emrData, setEmrData] = React.useState([]);
+const [isLoading, setIsLoading] = React.useState(true);
+
+React.useEffect(() => {
+if (user) {
+const q = query(collection(db, "encounters"), where("patientUid", "==", user.uid));
+const unsubscribe = onSnapshot(q, async (querySnapshot) => {
+let data = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+data.sort((a, b) => b.createdAt.toMillis() - a.createdAt.toMillis()); // Pengurutan sisi klien
+
+const updatedData = await Promise.all(data.map(async record => {
+const prescriptionsQuery = query(collection(db, "prescriptions"), where("encounterId", "==", record.id));
+const prescriptionsSnapshot = await getDocs(prescriptionsQuery);
+const prescriptions = prescriptionsSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+return { ...record, prescriptions };
+}));
+setEmrData(updatedData);
+setIsLoading(false);
+});
+return () => unsubscribe();
+}
+}, [user]);
+
+return (
+<div className="p-4 sm:p-6 lg:p-8 text-slate-800">
+<h1 className="text-3xl font-bold">Riwayat Medis Saya</h1>
+<p className="text-slate-500 mt-2">Lihat riwayat konsultasi dan resep Anda.</p>
+<div className="mt-8 bg-white p-6 rounded-lg border border-slate-200 shadow-md">
+{isLoading ? (
+<div className="text-center p-4">Memuat riwayat medis...</div>
+) : emrData.length > 0 ? (
+<div className="space-y-6 max-h-[70vh] overflow-y-auto">
+{emrData.map(record => (
+<div key={record.id} className="p-4 border-l-4 border-green-500 bg-green-50 rounded-md shadow-sm">
+<div className="flex justify-between items-center">
+<p className="font-semibold">Kunjungan - {new Date(record.createdAt.seconds * 1000).toLocaleDateString('id-ID')}</p>
+<p className="text-sm text-slate-500">Dokter: {record.doctorName}</p>
+</div>
+<p className="mt-2 text-sm text-slate-700">**S:** {record.subjective}</p>
+<p className="text-sm text-slate-700">**O:** {record.objective}</p>
+<p className="text-sm text-slate-700">**A:** {record.assessment}</p>
+<p className="text-sm text-slate-700">**P:** {record.plan}</p>
+
+{record.labResults && record.labResults.length > 0 && (
+<div className="mt-4 border-t pt-4">
+<p className="font-bold text-sm">Hasil Laboratorium:</p>
+<table className="w-full text-left text-sm mt-2">
+<thead className="bg-slate-100">
+<tr>
+<th className="p-2 font-semibold">Tes</th>
+<th className="p-2 font-semibold">Hasil</th>
+<th className="p-2 font-semibold">Satuan</th>
+<th className="p-2 font-semibold">Rentang Normal</th>
+</tr>
+</thead>
+<tbody>
+{record.labResults.map((lab, index) => (
+<tr key={index} className="border-b">
+<td className="p-2">{lab.testName}</td>
+<td className="p-2">{lab.result}</td>
+<td className="p-2">{lab.unit}</td>
+<td className="p-2">{lab.referenceRange}</td>
+</tr>
+))}
+</tbody>
+</table>
+</div>
+)}
+
+{record.labFileUrl && (
+<div className="mt-4">
+<a href={record.labFileUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 px-3 py-1 bg-blue-100 text-blue-700 rounded-full font-semibold text-sm hover:bg-blue-200">
+<Download size={14}/> Unduh Lampiran Lab
+</a>
+</div>
+)}
+
+{record.prescriptions && record.prescriptions.length > 0 && (
+<div className="mt-4 border-t pt-4">
+<p className="font-bold">Resep:</p>
+{record.prescriptions.map(p => (
+<div key={p.id} className="mt-2 p-3 bg-blue-50 border border-blue-200 rounded-md">
+<p className="text-sm text-slate-700 font-semibold">{p.itemName} ({p.quantity} {p.unit})</p>
+<p className="text-xs mt-1 text-slate-600">Dosis: {p.dosage}</p>
+<p className="text-xs mt-1 text-slate-600">Status: <span className={`font-semibold ${p.status === 'Divalidasi' ? 'text-green-600' : 'text-orange-600'}`}>{p.status}</span></p>
+</div>
+))}
+</div>
+)}
+</div>
+))}
+</div>
+) : (
+<div className="text-center p-8 text-slate-500">Anda belum memiliki riwayat medis.</div>
+)}
+</div>
+</div>
+);
+};
+const UserProfile = ({ user, userData, showToast, setUserData }) => {
+const [formData, setFormData] = React.useState({
+name: '', phone: '', dob: '', address: ''
+});
+const [photoFile, setPhotoFile] = React.useState(null);
+const [photoPreview, setPhotoPreview] = React.useState(null);
+const [isLoading, setIsLoading] = React.useState(false);
+const fileInputRef = React.useRef(null);
+
+React.useEffect(() => {
+if (userData) {
+setFormData({
+name: userData.name || '',
+phone: userData.phone || '',
+dob: userData.dob || '',
+address: userData.address || ''
+});
+setPhotoPreview(userData.photoURL || null);
+}
+}, [userData]);
+
+const handleFileChange = (e) => {
+const file = e.target.files[0];
+if (file) {
+setPhotoFile(file);
+const reader = new FileReader();
+reader.onloadend = () => setPhotoPreview(reader.result);
+reader.readAsDataURL(file);
+}
+};
+
+const handleFormChange = (e) => {
+const { name, value } = e.target;
+setFormData(prev => ({ ...prev, [name]: value }));
+};
+
+const handleProfileUpdate = async (e) => {
+e.preventDefault();
+setIsLoading(true);
+try {
+let photoURL = userData.photoURL || '';
+if (photoFile) {
+if (userData.photoURL && userData.photoURL.includes('firebasestorage')) {
+try {
+await deleteObject(ref(storage, userData.photoURL));
+} catch (error) {
+console.warn("Gagal menghapus foto lama:", error);
+}
+}
+const storageRef = ref(storage, `users/${user.uid}/profile_${Date.now()}`);
+const snapshot = await uploadBytes(storageRef, photoFile);
+photoURL = await getDownloadURL(snapshot.ref);
+}
+
+const updatedData = { ...formData, photoURL };
+
+await updateProfile(auth.currentUser, { displayName: formData.name, photoURL });
+
+const userDocRef = doc(db, "users", user.uid);
+await updateDoc(userDocRef, updatedData);
+
+setUserData(prev => ({...prev, ...updatedData}));
+showToast("Profil berhasil diperbarui!", "success");
+await addAuditLog('Update Profil', `Pengguna memperbarui profil.`);
+} catch (error) {
+console.error("Error updating profile:", error);
+showToast("Gagal memperbarui profil.", "error");
+} finally {
+setIsLoading(false);
+}
+};
+
+return (
+<div className="p-4 sm:p-6 lg:p-8 text-slate-800">
+<h1 className="text-3xl font-bold">Profil Saya</h1>
+<p className="text-slate-500 mt-2">Perbarui informasi pribadi dan data diri Anda.</p>
+<form onSubmit={handleProfileUpdate} className="mt-8 max-w-2xl mx-auto bg-white p-8 rounded-lg border border-slate-200 shadow-md space-y-6">
+<div>
+<label className="block text-sm font-medium text-slate-700 mb-2">Foto Profil</label>
+<div className="flex items-center gap-4">
+<img src={photoPreview || `https://placehold.co/128x128/e2e8f0/94a3b8?text=${formData.name.charAt(0)}`} alt="Profile Preview" className="w-24 h-24 rounded-full object-cover border-4 border-slate-200" />
+<input type="file" accept="image/*" onChange={handleFileChange} ref={fileInputRef} className="hidden" />
+<button type="button" onClick={() => fileInputRef.current.click()} className="flex items-center gap-2 px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-full font-semibold text-sm">
+<UploadCloud size={16}/> Ganti Foto
+</button>
+</div>
+</div>
+<div>
+<label className="block text-sm font-medium text-slate-700">Email</label>
+<input type="email" value={user?.email || ''} className="mt-1 w-full bg-slate-200 border-slate-300 rounded-md py-2 px-4 cursor-not-allowed" disabled />
+</div>
+<div>
+<label className="block text-sm font-medium text-slate-700">Nama Lengkap</label>
+<input type="text" name="name" value={formData.name} onChange={handleFormChange} className="mt-1 w-full bg-slate-50 border-slate-300 rounded-md py-2 px-4 focus:ring-2 focus:ring-blue-500 focus:outline-none" required />
+</div>
+<div>
+<label className="block text-sm font-medium text-slate-700">Nomor Telepon</label>
+<input type="tel" name="phone" value={formData.phone} onChange={handleFormChange} className="mt-1 w-full bg-slate-50 border-slate-300 rounded-md py-2 px-4 focus:ring-2 focus:ring-blue-500 focus:outline-none" />
+</div>
+<div>
+<label className="block text-sm font-medium text-slate-700">Tanggal Lahir</label>
+<input type="date" name="dob" value={formData.dob} onChange={handleFormChange} className="mt-1 w-full bg-slate-50 border-slate-300 rounded-md py-2 px-4 focus:ring-2 focus:ring-blue-500 focus:outline-none" />
+</div>
+<div>
+<label className="block text-sm font-medium text-slate-700">Alamat</label>
+<textarea name="address" value={formData.address} onChange={handleFormChange} rows="3" className="mt-1 w-full bg-slate-50 border-slate-300 rounded-md py-2 px-4 focus:ring-2 focus:ring-blue-500 focus:outline-none"></textarea>
+</div>
+<button type="submit" disabled={isLoading} className="w-full py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-md font-semibold transition-colors disabled:bg-blue-400 flex items-center justify-center gap-2">
+{isLoading ? <><Loader2 size={18} className="animate-spin"/> Menyimpan...</> : <><Save size={18}/> Simpan Perubahan</>}
+</button>
+</form>
+</div>
+);
+};
+const ServiceManagementPanel = () => (
+<PlaceholderPanel
+title="Manajemen Layanan & Tarif"
+description="Kelola daftar layanan dan tarif yang tersedia di klinik."
+/>
+);
+const InventoryPanel = ({ showToast, userData, selectedBranchId }) => {
+const [inventory, setInventory] = React.useState([]);
+const [isLoading, setIsLoading] = React.useState(true);
+const [isModalOpen, setIsModalOpen] = React.useState(false);
+const [editingItem, setEditingItem] = React.useState(null);
+const [isConfirmModalOpen, setIsConfirmModalOpen] = React.useState(false);
+const [itemToDelete, setItemToDelete] = React.useState(null);
+const [searchTerm, setSearchTerm] = React.useState('');
+
+React.useEffect(() => {
+const baseQuery = collection(db, "inventory");
+let q;
+
+if (userData.branchId) {
+q = query(baseQuery, where("branchId", "==", userData.branchId));
+} else if (selectedBranchId !== 'all') {
+q = query(baseQuery, where("branchId", "==", selectedBranchId));
+} else {
+q = baseQuery;
+}
+
+const unsubscribe = onSnapshot(q, (querySnapshot) => {
+let items = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+items.sort((a, b) => a.name.localeCompare(b.name)); // Pengurutan sisi klien
+setInventory(items);
+setIsLoading(false);
+});
+return () => unsubscribe();
+}, [selectedBranchId, userData]);
+
+const handleAdd = () => {
+if (!userData.branchId && selectedBranchId === 'all') {
+showToast('Silakan pilih cabang di atas sebelum menambahkan data.', 'error');
+return;
+}
+setEditingItem(null);
+setIsModalOpen(true);
+};
+const handleEdit = (item) => { setEditingItem(item); setIsModalOpen(true); };
+
+const handleDeleteClick = (item) => {
+setItemToDelete(item);
+setIsConfirmModalOpen(true);
+};
+
+const handleDeleteConfirm = async () => {
+if (!itemToDelete) return;
+try {
+await deleteDoc(doc(db, "inventory", itemToDelete.id));
+showToast("Item berhasil dihapus dari inventaris.", "success");
+await addAuditLog('Hapus Inventaris', `Menghapus item: ${itemToDelete.name}`);
+} catch (error) {
+console.error("Error deleting inventory item:", error);
+showToast("Gagal menghapus item.", "error");
+} finally {
+setIsConfirmModalOpen(false);
+setItemToDelete(null);
+}
+};
+
+const filteredInventory = inventory.filter(item =>
+item.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+(item.batch && item.batch.toLowerCase().includes(searchTerm.toLowerCase()))
+);
+
+return (
+<div className="p-4 sm:p-6 lg:p-8 text-slate-800">
+<div className="flex justify-between items-center mb-6">
+<div>
+<h1 className="text-3xl font-bold">Manajemen Inventaris & Farmasi</h1>
+<p className="text-slate-500 mt-1">Kelola stok obat-obatan, nutrisi, dan inventaris lainnya.</p>
+</div>
+<button onClick={handleAdd} className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-full font-semibold transition-colors">
+<PlusCircle size={18}/> Tambah Item
+</button>
+</div>
+
+<div className="mb-4">
+<div className="relative">
+<Search size={20} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"/>
+<input
+type="text"
+placeholder="Cari Item (Nama, Batch)..."
+value={searchTerm}
+onChange={(e) => setSearchTerm(e.target.value)}
+className="w-full pl-10 pr-4 py-2 bg-slate-100 rounded-md border border-slate-300"
+/>
+</div>
+</div>
+
+<div className="bg-white rounded-lg shadow-md border border-slate-200 overflow-x-auto">
+<table className="w-full text-left">
+<thead className="bg-slate-50">
+<tr>
+<th className="p-4 font-semibold">Nama Item</th>
+<th className="p-4 font-semibold">Harga</th>
+<th className="p-4 font-semibold">Stok</th>
+<th className="p-4 font-semibold">Batch</th>
+<th className="p-4 font-semibold">Kedaluwarsa</th>
+<th className="p-4 font-semibold">Aksi</th>
+</tr>
+</thead>
+<tbody>
+{isLoading ? (
+<tr><td colSpan="6" className="text-center p-8">Memuat data inventaris...</td></tr>
+) : filteredInventory.length === 0 ? (
+<tr><td colSpan="6" className="text-center p-8">Belum ada item di inventaris.</td></tr>
+) : (
+filteredInventory.map(item => (
+<tr key={item.id} className={`border-t border-slate-200 hover:bg-slate-50 ${item.stock <= 10 ? 'bg-red-50' : ''}`}>
+<td className="p-4 font-semibold flex items-center gap-2">
+{item.stock <= 10 && <AlertTriangle size={16} className="text-red-500"/>}
+{item.name}
+</td>
+<td className="p-4 text-slate-600">Rp{(item.price || 0).toLocaleString('id-ID')}</td>
+<td className={`p-4 font-bold ${item.stock <= 10 ? 'text-red-600' : 'text-slate-600'}`}>{item.stock} {item.unit}</td>
+<td className="p-4 text-slate-600">{item.batch}</td>
+<td className="p-4 text-slate-600">{item.expiryDate}</td>
+<td className="p-4">
+<div className="flex gap-2">
+<button onClick={() => handleEdit(item)} className="p-2 text-blue-600 hover:bg-blue-100 rounded-full"><Edit size={16}/></button>
+<button onClick={() => handleDeleteClick(item)} className="p-2 text-red-600 hover:bg-red-100 rounded-full"><Trash2 size={16}/></button>
+</div>
+</td>
+</tr>
+))
+)}
+</tbody>
+</table>
+</div>
+
+<InventoryFormModal isOpen={isModalOpen} onClose={() => setIsModalOpen(false)} showToast={showToast} item={editingItem} userData={userData} selectedBranchId={selectedBranchId} />
+<ConfirmationModal
+isOpen={isConfirmModalOpen}
+onClose={() => setIsConfirmModalOpen(false)}
+onConfirm={handleDeleteConfirm}
+message={`Apakah Anda yakin ingin menghapus item ${itemToDelete?.name}?`}
+/>
+</div>
+);
+};
+const InventoryFormModal = ({ isOpen, onClose, showToast, item, userData, selectedBranchId }) => {
+const [formData, setFormData] = React.useState({ name: '', price: '', stock: '', unit: '', batch: '', expiryDate: '' });
+const [isLoading, setIsLoading] = React.useState(false);
+
+React.useEffect(() => {
+if (item) {
+setFormData({
+name: item.name || '',
+price: item.price || '',
+stock: item.stock || '',
+unit: item.unit || '',
+batch: item.batch || '',
+expiryDate: item.expiryDate || '',
+});
+} else {
+setFormData({ name: '', price: '', stock: '', unit: '', batch: '', expiryDate: '' });
+}
+}, [item, isOpen]);
+
+const handleSubmit = async (e) => {
+e.preventDefault();
+
+const isSuperAdmin = userData.role === 'admin' && !userData.branchId;
+const branchToSave = isSuperAdmin ? selectedBranchId : userData.branchId;
+
+if (isSuperAdmin && branchToSave === 'all') {
+showToast('Silakan pilih cabang spesifik untuk menambahkan/mengedit data.', 'error');
+return;
+}
+
+setIsLoading(true);
+try {
+const dataToSave = {
+...formData,
+price: parseInt(formData.price, 10),
+stock: parseInt(formData.stock, 10),
+branchId: branchToSave
+};
+
+if (item) {
+await updateDoc(doc(db, "inventory", item.id), dataToSave);
+showToast("Item berhasil diperbarui!", "success");
+await addAuditLog('Update Inventaris', `Memperbarui item: ${formData.name}`, branchToSave);
+} else {
+await addDoc(collection(db, "inventory"), { ...dataToSave, createdAt: Timestamp.now() });
+showToast("Item inventaris berhasil ditambahkan!", "success");
+await addAuditLog('Tambah Inventaris', `Menambahkan item: ${formData.name}`, branchToSave);
+}
+onClose();
+} catch (error) {
+console.error("Error saving inventory item:", error);
+showToast("Gagal menyimpan item.", "error");
+} finally {
+setIsLoading(false);
+}
+};
+
+return (
+<Modal isOpen={isOpen} onClose={onClose} title={item ? "Edit Item Inventaris" : "Tambah Item Inventaris"} size="lg">
+<form onSubmit={handleSubmit} className="space-y-4">
+<div>
+<label className="block text-sm font-medium text-slate-700">Nama Item</label>
+<input type="text" value={formData.name} onChange={(e) => setFormData({...formData, name: e.target.value})} className="mt-1 w-full bg-slate-100 border-slate-300 rounded-md py-2 px-4 focus:ring-2 focus:ring-blue-500 focus:outline-none" required />
+</div>
+<div>
+<label className="block text-sm font-medium text-slate-700">Harga Jual (Rp)</label>
+<input type="number" value={formData.price} onChange={(e) => setFormData({...formData, price: e.target.value})} className="mt-1 w-full bg-slate-100 border-slate-300 rounded-md py-2 px-4 focus:ring-2 focus:ring-blue-500 focus:outline-none" required />
+</div>
+<div>
+<label className="block text-sm font-medium text-slate-700">Jumlah Stok</label>
+<input type="number" value={formData.stock} onChange={(e) => setFormData({...formData, stock: e.target.value})} className="mt-1 w-full bg-slate-100 border-slate-300 rounded-md py-2 px-4 focus:ring-2 focus:ring-blue-500 focus:outline-none" required />
+</div>
+<div>
+<label className="block text-sm font-medium text-slate-700">Satuan Unit (contoh: tablet, botol)</label>
+<input type="text" value={formData.unit} onChange={(e) => setFormData({...formData, unit: e.target.value})} className="mt-1 w-full bg-slate-100 border-slate-300 rounded-md py-2 px-4 focus:ring-2 focus:ring-blue-500 focus:outline-none" required />
+</div>
+<div>
+<label className="block text-sm font-medium text-slate-700">Nomor Batch</label>
+<input type="text" value={formData.batch} onChange={(e) => setFormData({...formData, batch: e.target.value})} className="mt-1 w-full bg-slate-100 border-slate-300 rounded-md py-2 px-4 focus:ring-2 focus:ring-blue-500 focus:outline-none" required />
+</div>
+<div>
+<label className="block text-sm font-medium text-slate-700">Tanggal Kedaluwarsa</label>
+<input type="date" value={formData.expiryDate} onChange={(e) => setFormData({...formData, expiryDate: e.target.value})} className="mt-1 w-full bg-slate-100 border-slate-300 rounded-md py-2 px-4 focus:ring-2 focus:ring-blue-500 focus:outline-none" required />
+</div>
+<div className="flex justify-end gap-3 pt-4">
+<button type="button" onClick={onClose} className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-md font-semibold">Batal</button>
+<button type="submit" disabled={isLoading} className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-md font-semibold flex items-center gap-2 disabled:bg-blue-400">
+{isLoading ? <><Loader2 size={18} className="animate-spin"/> Menyimpan...</> : <><Save size={18}/> Simpan</>}
+</button>
+</div>
+</form>
+</Modal>
+);
+};
+const CashierPanel = ({ showToast, userData, selectedBranchId }) => {
+const [openBills, setOpenBills] = React.useState([]);
+const [transactions, setTransactions] = React.useState([]);
+const [isLoading, setIsLoading] = React.useState(true);
+const [isPaymentModalOpen, setIsPaymentModalOpen] = React.useState(false);
+const [selectedBill, setSelectedBill] = React.useState(null);
+
+React.useEffect(() => {
+const baseBillsQuery = collection(db, "bills");
+let qBills;
+if (userData.branchId) {
+qBills = query(baseBillsQuery, where("status", "==", "unpaid"), where("branchId", "==", userData.branchId));
+} else if (selectedBranchId !== 'all') {
+qBills = query(baseBillsQuery, where("status", "==", "unpaid"), where("branchId", "==", selectedBranchId));
+} else {
+qBills = query(baseBillsQuery, where("status", "==", "unpaid"));
+}
+
+const unsubBills = onSnapshot(qBills, (querySnapshot) => {
+let billsData = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+billsData.sort((a, b) => b.createdAt.toMillis() - a.createdAt.toMillis());
+setOpenBills(billsData);
+}, (error) => {
+console.error("Error fetching bills:", error);
+setIsLoading(false);
+});
+
+const baseTransactionsQuery = collection(db, "transactions");
+let qTransactions;
+if (userData.branchId) {
+qTransactions = query(baseTransactionsQuery, where("branchId", "==", userData.branchId));
+} else if (selectedBranchId !== 'all') {
+qTransactions = query(baseTransactionsQuery, where("branchId", "==", selectedBranchId));
+} else {
+qTransactions = baseTransactionsQuery;
+}
+
+const unsubTransactions = onSnapshot(qTransactions, (querySnapshot) => {
+let transactionsData = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+transactionsData.sort((a, b) => b.createdAt.toMillis() - a.createdAt.toMillis());
+setTransactions(transactionsData);
+setIsLoading(false);
+}, (error) => {
+console.error("Error fetching transactions:", error);
+setIsLoading(false);
+});
+
+return () => {
+unsubBills();
+unsubTransactions();
+};
+}, [selectedBranchId, userData]);
+
+const handlePayBill = (bill) => {
+setSelectedBill(bill);
+setIsPaymentModalOpen(true);
+};
+
+return (
+<div className="p-4 sm:p-6 lg:p-8 text-slate-800">
+<h1 className="text-3xl font-bold">Modul Kasir & Penagihan</h1>
+<p className="text-slate-500 mt-2">Kelola tagihan terbuka dan catat pembayaran.</p>
+
+<div className="grid lg:grid-cols-3 gap-6 mt-6">
+{/* Panel Kiri: Daftar Tagihan Terbuka */}
+<div className="bg-white p-4 rounded-lg border border-slate-200 shadow-md lg:col-span-1">
+<h2 className="text-xl font-bold mb-4">Tagihan Terbuka</h2>
+<ul className="space-y-2 max-h-[60vh] overflow-y-auto">
+{isLoading ? (
+<li className="text-center p-4 text-slate-500">Memuat tagihan...</li>
+) : openBills.length === 0 ? (
+<li className="text-center p-4 text-slate-500">Tidak ada tagihan terbuka.</li>
+) : (
+openBills.map(bill => (
+<li
+key={bill.id}
+onClick={() => handlePayBill(bill)}
+className="p-3 rounded-lg cursor-pointer transition-colors flex justify-between items-center hover:bg-slate-100 border border-slate-200"
+>
+<div>
+<p className="font-semibold">{bill.patientName}</p>
+<p className="text-sm text-slate-500">Total: Rp{bill.totalAmount.toLocaleString('id-ID')}</p>
+</div>
+<button className="px-3 py-1 text-sm bg-blue-600 hover:bg-blue-700 text-white rounded-full">Bayar</button>
+</li>
+))
+)}
+</ul>
+</div>
+
+{/* Panel Kanan: Riwayat Transaksi */}
+<div className="bg-white p-6 rounded-lg border border-slate-200 shadow-md lg:col-span-2">
+<h2 className="text-2xl font-bold mb-4">Riwayat Transaksi Terakhir</h2>
+<div className="overflow-x-auto">
+<table className="w-full text-left">
+<thead className="bg-slate-50">
+<tr>
+<th className="p-4 font-semibold">Tanggal</th>
+<th className="p-4 font-semibold">Pasien</th>
+<th className="p-4 font-semibold">Total</th>
+<th className="p-4 font-semibold">Metode</th>
+</tr>
+</thead>
+<tbody>
+{isLoading ? (
+<tr><td colSpan="4" className="text-center p-8">Memuat transaksi...</td></tr>
+) : transactions.length === 0 ? (
+<tr><td colSpan="4" className="text-center p-8">Belum ada transaksi.</td></tr>
+) : (
+transactions.map(t => (
+<tr key={t.id} className="border-t border-slate-200 hover:bg-slate-50">
+<td className="p-4 text-slate-600">{new Date(t.createdAt.seconds * 1000).toLocaleDateString('id-ID')}</td>
+<td className="p-4 font-semibold">{t.patientName}</td>
+<td className="p-4 text-slate-600">Rp{t.totalAmount.toLocaleString('id-ID')}</td>
+<td className="p-4"><span className="px-2 py-1 text-xs font-semibold text-green-800 bg-green-100 rounded-full">{t.paymentMethod}</span></td>
+</tr>
+))
+)}
+</tbody>
+</table>
+</div>
+</div>
+</div>
+
+<PaymentFormModal
+isOpen={isPaymentModalOpen}
+onClose={() => setIsPaymentModalOpen(false)}
+bill={selectedBill}
+showToast={showToast}
+userData={userData}
+selectedBranchId={selectedBranchId}
+/>
+</div>
+);
+};
+const PaymentFormModal = ({ isOpen, onClose, bill, showToast, userData, selectedBranchId }) => {
+const [paymentMethod, setPaymentMethod] = React.useState('');
+const [cashAmount, setCashAmount] = React.useState('');
+const [changeDue, setChangeDue] = React.useState(0);
+const [isLoading, setIsLoading] = React.useState(false);
+const [isConfirmed, setIsConfirmed] = React.useState(false);
+
+React.useEffect(() => {
+if (isOpen) {
+setPaymentMethod('');
+setCashAmount('');
+setChangeDue(0);
+setIsConfirmed(false);
+}
+}, [isOpen]);
+
+const handleCashAmountChange = (e) => {
+const amount = parseInt(e.target.value, 10) || 0;
+setCashAmount(amount);
+if (bill) {
+setChangeDue(amount - bill.totalAmount);
+}
+};
+
+const handleConfirmPayment = () => {
+if (!paymentMethod) {
+showToast("Pilih metode pembayaran terlebih dahulu.", "error");
+return;
+}
+if (paymentMethod === 'Tunai' && cashAmount < bill.totalAmount) {
+showToast("Jumlah tunai yang diberikan tidak mencukupi.", "error");
+return;
+}
+setIsConfirmed(true);
+};
+
+const handleSubmit = async (e) => {
+e.preventDefault();
+if (!isConfirmed) return;
+
+setIsLoading(true);
+try {
+const isSuperAdmin = userData.role === 'admin' && !userData.branchId;
+const branchToSave = isSuperAdmin ? selectedBranchId : userData.branchId;
+
+const batch = writeBatch(db);
+
+// 1. Catat Transaksi
+const transactionRef = doc(collection(db, "transactions"));
+const transactionData = {
+billId: bill.id,
+patientUid: bill.patientUid,
+patientName: bill.patientName,
+items: bill.items,
+totalAmount: bill.totalAmount,
+paymentMethod,
+branchId: branchToSave,
+createdAt: Timestamp.now()
+};
+batch.set(transactionRef, transactionData);
+
+// 2. Tandai Tagihan sebagai 'paid'
+const billRef = doc(db, "bills", bill.id);
+batch.update(billRef, { status: 'paid', paidAt: Timestamp.now() });
+
+// 3. Update stok inventaris
+// Logika ini diasumsikan sudah berjalan saat resep divalidasi.
+
+await batch.commit();
+showToast(`Transaksi berhasil dicatat dengan metode ${paymentMethod}!`, "success");
+await addAuditLog('Catat Pembayaran Tagihan', `Mencatat pembayaran tagihan ${bill.id} an. ${bill.patientName} dengan metode ${paymentMethod}.`, branchToSave);
+
+onClose();
+} catch (error) {
+console.error("Error creating transaction:", error);
+showToast("Gagal mencatat transaksi. Coba lagi.", "error");
+} finally {
+setIsLoading(false);
+}
+};
+
+if (!bill) return null;
+
+return (
+<Modal isOpen={isOpen} onClose={onClose} title={`Pembayaran Tagihan - ${bill.patientName}`} size="md">
+<form onSubmit={handleSubmit} className="space-y-4">
+<div className="p-4 bg-slate-50 rounded-lg border">
+<h3 className="font-semibold text-lg mb-2 text-slate-800">Total Tagihan</h3>
+<p className="text-3xl font-extrabold text-blue-600">Rp{bill.totalAmount.toLocaleString('id-ID')}</p>
+</div>
+<div>
+<label className="block text-sm font-medium text-slate-700">Metode Pembayaran</label>
+<select
+value={paymentMethod}
+onChange={(e) => { setPaymentMethod(e.target.value); setIsConfirmed(false); }}
+className="mt-1 w-full bg-slate-100 border-slate-300 rounded-md py-2 px-4 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+required
+disabled={isConfirmed}
+>
+<option value="">-- Pilih Metode Pembayaran --</option>
+<option value="Tunai">Tunai</option>
+<option value="Transfer Bank">Transfer Bank</option>
+<option value="QRIS">QRIS</option>
+</select>
+</div>
+
+{paymentMethod === 'Tunai' && (
+<div className="space-y-4">
+<div>
+<label className="block text-sm font-medium text-slate-700">Jumlah Uang Tunai Diberikan</label>
+<input
+type="number"
+value={cashAmount}
+onChange={handleCashAmountChange}
+className="mt-1 w-full bg-slate-100 border-slate-300 rounded-md py-2 px-4 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+placeholder="Masukkan jumlah uang"
+required
+disabled={isConfirmed}
+/>
+</div>
+<div className={`p-3 rounded-md font-bold text-white ${changeDue >= 0 ? 'bg-green-500' : 'bg-red-500'}`}>
+Kembalian: Rp{changeDue.toLocaleString('id-ID')}
+</div>
+</div>
+)}
+
+{paymentMethod === 'Transfer Bank' && (
+<div className="p-4 bg-slate-100 rounded-lg border border-slate-200 text-center">
+<h4 className="font-semibold text-slate-800">Instruksi Transfer Bank</h4>
+<p className="text-sm mt-2 text-slate-600">Silakan transfer sebesar <span className="font-bold">Rp{bill.totalAmount.toLocaleString('id-ID')}</span> ke rekening berikut:</p>
+<p className="mt-2 text-lg font-bold text-blue-600">BCA: 123-456-789 (a.n. SIBIOMASI)</p>
+<p className="text-xs text-slate-500 mt-2">Pastikan nama dan nominal sudah benar. Konfirmasi pembayaran secara manual setelah ini.</p>
+</div>
+)}
+
+{paymentMethod === 'QRIS' && (
+<div className="p-4 bg-slate-100 rounded-lg border border-slate-200 flex flex-col items-center justify-center">
+<h4 className="font-semibold text-slate-800">Scan QRIS untuk Pembayaran</h4>
+<div className="my-4">
+{/* Tempat untuk gambar QRIS, bisa diganti dengan gambar yang valid */}
+<QrCode size={128} className="text-slate-400"/>
+</div>
+<p className="text-sm text-slate-600">Scan kode di atas dengan aplikasi e-wallet atau m-banking Anda untuk membayar.</p>
+<p className="text-lg font-bold text-blue-600 mt-2">Rp{bill.totalAmount.toLocaleString('id-ID')}</p>
+</div>
+)}
+
+<div className="flex justify-end gap-3 pt-4">
+<button type="button" onClick={onClose} className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-md font-semibold">Batal</button>
+{!isConfirmed ? (
+<button type="button" onClick={handleConfirmPayment} disabled={isLoading || !paymentMethod || (paymentMethod === 'Tunai' && cashAmount < bill.totalAmount)} className="px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-md font-semibold flex items-center gap-2 disabled:bg-green-400">
+Konfirmasi Pembayaran
+</button>
+) : (
+<button type="submit" disabled={isLoading} className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-md font-semibold flex items-center gap-2 disabled:bg-blue-400">
+{isLoading ? <><Loader2 size={18} className="animate-spin"/> Menyimpan...</> : <><Save size={18}/> Simpan Transaksi</>}
+</button>
+)}
+</div>
+</form>
+</Modal>
+);
+};
+const AdminPrescriptionsPanel = ({ showToast, userData, selectedBranchId }) => {
+const [prescriptions, setPrescriptions] = React.useState([]);
+const [isLoading, setIsLoading] = React.useState(true);
+const [isConfirmModalOpen, setIsConfirmModalOpen] = React.useState(false);
+const [prescriptionToValidate, setPrescriptionToValidate] = React.useState(null);
+
+React.useEffect(() => {
+const baseQuery = collection(db, "prescriptions");
+let q;
+if (userData.branchId) {
+q = query(baseQuery, where("branchId", "==", userData.branchId));
+} else if (selectedBranchId !== 'all') {
+q = query(baseQuery, where("branchId", "==", selectedBranchId));
+} else {
+q = query(baseQuery);
+}
+
+const unsubscribe = onSnapshot(q, (querySnapshot) => {
+let prescriptionsData = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+// Sort on client side
+prescriptionsData.sort((a, b) => b.createdAt.toMillis() - a.createdAt.toMillis());
+setPrescriptions(prescriptionsData);
+setIsLoading(false);
+}, (error) => {
+console.error("Error fetching prescriptions:", error);
+showToast("Gagal memuat data resep.", "error");
+setIsLoading(false);
+});
+return () => unsubscribe();
+}, [selectedBranchId, userData]);
+
+const handleValidateClick = (p) => {
+setPrescriptionToValidate(p);
+setIsConfirmModalOpen(true);
+};
+
+const handleValidate = async () => {
+const prescription = prescriptionToValidate;
+if (!prescription) return;
+
+setIsConfirmModalOpen(false);
+
+try {
+const inventoryDocRef = doc(db, "inventory", prescription.itemId);
+const inventoryDocSnap = await getDoc(inventoryDocRef);
+
+if (!inventoryDocSnap.exists()) {
+showToast(`Error: Item inventaris ${prescription.itemName} tidak ditemukan.`, "error");
+return;
+}
+
+const inventoryItem = inventoryDocSnap.data();
+const currentStock = inventoryItem.stock;
+const itemPrice = inventoryItem.price || 0;
+const newStock = currentStock - prescription.quantity;
+
+if (newStock < 0) {
+showToast(`Stok ${prescription.itemName} tidak mencukupi! Validasi dibatalkan.`, "error");
+return;
+}
+
+const batch = writeBatch(db);
+
+const prescriptionRef = doc(db, "prescriptions", prescription.id);
+batch.update(prescriptionRef, { status: 'Divalidasi' });
+
+batch.update(inventoryDocRef, { stock: newStock });
+
+const billRef = doc(collection(db, "bills"));
+const totalAmount = itemPrice * prescription.quantity;
+const billData = {
+patientUid: prescription.patientUid,
+patientName: prescription.patientName,
+items: [{
+itemName: prescription.itemName,
+quantity: prescription.quantity,
+unit: prescription.unit,
+price: itemPrice
+}],
+totalAmount: totalAmount,
+status: 'unpaid',
+branchId: prescription.branchId,
+createdAt: Timestamp.now(),
+prescriptionId: prescription.id
+};
+batch.set(billRef, billData);
+
+await batch.commit();
+
+showToast("Resep divalidasi, stok diperbarui, & tagihan dibuat!", "success");
+await addAuditLog('Validasi Resep & Buat Tagihan', `Resep untuk ${prescription.itemName} (${prescription.quantity})`);
+
+if (newStock <= 10) {
+showToast(`Perhatian: Stok ${prescription.itemName} menipis (${newStock}).`, "info");
+}
+} catch (error) {
+console.error("Error validating prescription:", error);
+showToast("Gagal memvalidasi resep.", "error");
+}
+};
+
+return (
+<div className="p-4 sm:p-6 lg:p-8 text-slate-800">
+<h1 className="text-3xl font-bold">Manajemen Resep</h1>
+<p className="text-slate-500 mt-2">Validasi resep untuk membuat tagihan dan mengurangi stok.</p>
+<div className="bg-white rounded-lg shadow-md border border-slate-200 overflow-x-auto mt-6">
+<table className="w-full text-left">
+<thead className="bg-slate-50">
+<tr>
+<th className="p-4 font-semibold">Tanggal Resep</th>
+<th className="p-4 font-semibold">Pasien</th>
+<th className="p-4 font-semibold">Resep</th>
+<th className="p-4 font-semibold">Status</th>
+<th className="p-4 font-semibold">Aksi</th>
+</tr>
+</thead>
+<tbody>
+{isLoading ? (
+<tr><td colSpan="5" className="text-center p-8">Memuat data resep...</td></tr>
+) : prescriptions.length === 0 ? (
+<tr><td colSpan="5" className="text-center p-8">Tidak ada resep yang diajukan.</td></tr>
+) : (
+prescriptions.map(p => (
+<tr key={p.id} className="border-t border-slate-200 hover:bg-slate-50">
+<td className="p-4 text-slate-600">{p.createdAt ? new Date(p.createdAt.seconds * 1000).toLocaleDateString('id-ID') : 'N/A'}</td>
+<td className="p-4 font-semibold">{p.patientName}</td>
+<td className="p-4 text-slate-600">
+<span className="font-semibold">{p.itemName}</span> ({p.quantity} {p.unit})
+<br />
+<span className="text-xs">{p.dosage}</span>
+</td>
+<td className="p-4">
+<span className={`px-2 py-1 text-xs font-semibold rounded-full ${p.status === 'Divalidasi' ? 'text-green-800 bg-green-100' : 'text-orange-800 bg-orange-100'}`}>
+{p.status}
+</span>
+</td>
+<td className="p-4">
+{p.status === 'Menunggu Validasi' && (
+<button onClick={() => handleValidateClick(p)} className="px-3 py-1 text-sm bg-green-600 hover:bg-green-700 text-white rounded-full">Validasi</button>
+)}
+</td>
+</tr>
+))
+)}
+</tbody>
+</table>
+</div>
+<ConfirmationModal
+isOpen={isConfirmModalOpen}
+onClose={() => setIsConfirmModalOpen(false)}
+onConfirm={handleValidate}
+message={`Apakah Anda yakin ingin memvalidasi resep untuk ${prescriptionToValidate?.itemName}? Ini akan mengurangi stok dan membuat tagihan.`}
+confirmText="Validasi"
+confirmColor="bg-green-600 hover:bg-green-700"
+/>
+</div>
+);
+};
+const AuditTrailPanel = ({ showToast, selectedBranchId, userData }) => {
+const [auditLogs, setAuditLogs] = React.useState([]);
+const [isLoading, setIsLoading] = React.useState(true);
+
+React.useEffect(() => {
+const baseQuery = collection(db, "auditLogs");
+let q;
+
+if (userData.branchId) {
+q = query(baseQuery, where("branchId", "==", userData.branchId));
+} else if (selectedBranchId !== 'all') {
+q = query(baseQuery, where("branchId", "==", selectedBranchId));
+} else {
+q = baseQuery;
+}
+
+const unsubscribe = onSnapshot(q, (querySnapshot) => {
+let logsData = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+logsData.sort((a,b) => b.timestamp.toMillis() - a.timestamp.toMillis()); // Pengurutan sisi klien
+setAuditLogs(logsData);
+setIsLoading(false);
+});
+return () => unsubscribe();
+}, [selectedBranchId, userData]);
+
+return (
+<div className="p-4 sm:p-6 lg:p-8 text-slate-800">
+<h1 className="text-3xl font-bold">Jejak Audit</h1>
+<p className="text-slate-500 mt-2">Pencatatan semua aktivitas penting secara otomatis untuk kepatuhan.</p>
+<div className="bg-white rounded-lg shadow-md border border-slate-200 overflow-x-auto mt-6">
+<table className="w-full text-left">
+<thead className="bg-slate-50">
+<tr>
+<th className="p-4 font-semibold">Waktu</th>
+<th className="p-4 font-semibold">Pengguna</th>
+<th className="p-4 font-semibold">Aksi</th>
+<th className="p-4 font-semibold">Detail</th>
+</tr>
+</thead>
+<tbody>
+{isLoading ? (
+<tr><td colSpan="4" className="text-center p-8">Memuat jejak audit...</td></tr>
+) : auditLogs.length === 0 ? (
+<tr><td colSpan="4" className="text-center p-8">Belum ada aktivitas yang dicatat.</td></tr>
+) : (
+auditLogs.map(log => (
+<tr key={log.id} className="border-t border-slate-200 hover:bg-slate-50">
+<td className="p-4 text-slate-600">{new Date(log.timestamp.seconds * 1000).toLocaleString('id-ID')}</td>
+<td className="p-4 font-semibold">{log.user}</td>
+<td className="p-4 text-slate-600">{log.action}</td>
+<td className="p-4 text-slate-600">{log.details}</td>
+</tr>
+))
+)}
+</tbody>
+</table>
+</div>
+</div>
+);
+};
+const AdminBrandingPanel = ({ showToast, siteContent, setSiteContent }) => {
+const [logoFile, setLogoFile] = React.useState(null);
+const [logoPreview, setLogoPreview] = React.useState(siteContent?.logoUrl || '');
+const [heroImageFile, setHeroImageFile] = React.useState(null);
+const [heroImagePreview, setHeroImagePreview] = React.useState(siteContent?.heroImageUrl || '');
+const [formData, setFormData] = React.useState({
+logoTitle1: siteContent?.logoTitle1 || 'SIBIOMASI',
+logoTitle2: siteContent?.logoTitle2 || 'KLINIK SEHAT',
+heroTitle: siteContent?.heroTitle || 'Pelayanan kesehatan terpercaya.',
+});
+const [isLoading, setIsLoading] = React.useState(false);
+const logoFileInputRef = React.useRef(null);
+const heroImageFileInputRef = React.useRef(null);
+
+React.useEffect(() => {
+setLogoPreview(siteContent?.logoUrl);
+setHeroImagePreview(siteContent?.heroImageUrl);
+setFormData({
+logoTitle1: siteContent?.logoTitle1,
+logoTitle2: siteContent?.logoTitle2,
+heroTitle: siteContent?.heroTitle,
+});
+}, [siteContent]);
+
+const handleFileChange = (e, type) => {
+const file = e.target.files[0];
+if (!file) return;
+
+if (type === 'logo') {
+setLogoFile(file);
+const reader = new FileReader();
+reader.onloadend = () => setLogoPreview(reader.result);
+reader.readAsDataURL(file);
+} else if (type === 'hero') {
+setHeroImageFile(file);
+const reader = new FileReader();
+reader.onloadend = () => setHeroImagePreview(reader.result);
+reader.readAsDataURL(file);
+}
+};
+
+const handleFormChange = (e) => {
+const { name, value } = e.target;
+setFormData(prev => ({ ...prev, [name]: value }));
+};
+
+const handleSubmit = async (e) => {
+e.preventDefault();
+setIsLoading(true);
+try {
+let newLogoUrl = siteContent?.logoUrl || '';
+let newHeroImageUrl = siteContent?.heroImageUrl || '';
+
+if (logoFile) {
+const storageRef = ref(storage, `branding/logo_${Date.now()}`);
+const snapshot = await uploadBytes(storageRef, logoFile);
+newLogoUrl = await getDownloadURL(snapshot.ref);
+}
+if (heroImageFile) {
+const storageRef = ref(storage, `branding/hero_${Date.now()}`);
+const snapshot = await uploadBytes(storageRef, heroImageFile);
+newHeroImageUrl = await getDownloadURL(snapshot.ref);
+}
+
+const settingsData = {
+...formData,
+logoUrl: newLogoUrl,
+heroImageUrl: newHeroImageUrl
+};
+await setDoc(doc(db, "settings", "siteContent"), settingsData, { merge: true });
+
+setSiteContent(prev => ({...prev, ...settingsData}));
+
+showToast("Pengaturan tampilan berhasil diperbarui!", "success");
+await addAuditLog('Update Branding', 'Memperbarui logo dan konten situs.');
+
+} catch (error) {
+console.error("Gagal memperbarui branding:", error.code, error.message);
+showToast(`Gagal memperbarui: ${error.message}`, "error");
+} finally {
+setIsLoading(false);
+}
+};
+
+return (
+<div className="p-4 sm:p-6 lg:p-8 text-slate-800">
+<h1 className="text-3xl font-bold">Pengaturan Tampilan & Branding</h1>
+<p className="text-slate-500 mt-2">Sesuaikan logo, nama, dan teks utama di halaman depan.</p>
+<form onSubmit={handleSubmit} className="mt-8 max-w-2xl mx-auto bg-white p-8 rounded-lg border border-slate-200 shadow-md space-y-6">
+<div>
+<label className="block text-sm font-medium text-slate-700 mb-2">Foto Profil</label>
+<div className="flex items-center gap-4">
+<img src={logoPreview || 'https://placehold.co/128x128/e2e8f0/94a3b8?text=Logo'} alt="Logo Preview" className="w-16 h-16 rounded-full object-cover border-4 border-slate-200" />
+<input type="file" accept="image/*" onChange={(e) => handleFileChange(e, 'logo')} ref={logoFileInputRef} className="hidden" />
+<button type="button" onClick={() => logoFileInputRef.current.click()} className="flex items-center gap-2 px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-full font-semibold text-sm">
+<UploadCloud size={16}/> Ganti Logo
+</button>
+</div>
+</div>
+<div>
+<label className="block text-sm font-medium text-slate-700 mb-2">Gambar Utama Halaman Depan</label>
+<div className="flex items-center gap-4">
+<img src={heroImagePreview || 'https://placehold.co/200x200/e2e8f0/94a3b8?text=Gambar+Utama'} alt="Hero Preview" className="w-32 h-32 rounded-lg object-cover border-4 border-slate-200" />
+<input type="file" accept="image/*" onChange={(e) => handleFileChange(e, 'hero')} ref={heroImageFileInputRef} className="hidden" />
+<button type="button" onClick={() => heroImageFileInputRef.current.click()} className="flex items-center gap-2 px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-full font-semibold text-sm">
+<UploadCloud size={16}/> Ganti Gambar
+</button>
+</div>
+</div>
+<div>
+<label htmlFor="logoTitle1" className="block text-sm font-medium text-slate-700">Judul Utama Logo</label>
+<input type="text" id="logoTitle1" name="logoTitle1" value={formData.logoTitle1} onChange={handleFormChange} className="mt-1 w-full bg-slate-50 border-slate-300 rounded-md py-2 px-4 focus:ring-2 focus:ring-blue-500 focus:outline-none" />
+</div>
+<div>
+<label htmlFor="logoTitle2" className="block text-sm font-medium text-slate-700">Judul Kedua Logo</label>
+<input type="text" id="logoTitle2" name="logoTitle2" value={formData.logoTitle2} onChange={handleFormChange} className="mt-1 w-full bg-slate-50 border-slate-300 rounded-md py-2 px-4 focus:ring-2 focus:ring-blue-500 focus:outline-none" />
+</div>
+<div>
+<label htmlFor="heroTitle" className="block text-sm font-medium text-slate-700">Teks Utama Halaman Depan</label>
+<textarea id="heroTitle" name="heroTitle" value={formData.heroTitle} onChange={handleFormChange} rows="3" className="mt-1 w-full bg-slate-50 border-slate-300 rounded-md py-2 px-4 focus:ring-2 focus:ring-blue-500 focus:outline-none"></textarea>
+</div>
+<div className="flex justify-end pt-4">
+<button type="submit" disabled={isLoading} className="px-6 py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-md font-semibold flex items-center gap-2 disabled:bg-blue-400">
+{isLoading ? <><Loader2 size={18} className="animate-spin"/> Menyimpan...</> : <><Save size={18}/> Simpan Pengaturan</>}
+</button>
+</div>
+</form>
+</div>
+);
+};
+const FinancePanel = ({ selectedBranchId, dateRange }) => {
+const [financeData, setFinanceData] = React.useState([]);
+const [isLoading, setIsLoading] = React.useState(true);
+
+React.useEffect(() => {
+const fetchFinanceData = async () => {
+setIsLoading(true);
+const { startDate, endDate } = dateRange;
+const startTimestamp = Timestamp.fromDate(startDate);
+const endTimestamp = Timestamp.fromDate(endDate);
+
+const baseQuery = collection(db, "transactions");
+let q;
+
+if (selectedBranchId !== 'all') {
+q = query(baseQuery, where("branchId", "==", selectedBranchId), where("createdAt", ">=", startTimestamp), where("createdAt", "<=", endTimestamp));
+} else {
+q = query(baseQuery, where("createdAt", ">=", startTimestamp), where("createdAt", "<=", endTimestamp));
+}
+
+const unsubscribe = onSnapshot(q, (querySnapshot) => {
+const data = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data(), date: new Date(doc.data().createdAt.seconds * 1000).toLocaleDateString('id-ID') }));
+
+// Agregasi data per tanggal
+const aggregatedData = data.reduce((acc, current) => {
+const existing = acc.find(item => item.date === current.date);
+if (existing) {
+existing.totalRevenue += current.totalAmount;
+} else {
+acc.push({ date: current.date, totalRevenue: current.totalAmount });
+}
+return acc;
+}, []);
+// Urutkan data berdasarkan tanggal
+aggregatedData.sort((a,b) => new Date(a.date) - new Date(b.date));
+
+setFinanceData(aggregatedData);
+setIsLoading(false);
+});
+return () => unsubscribe();
+};
+fetchFinanceData();
+}, [selectedBranchId, dateRange]);
+
+return (
+<div className="p-4 sm:p-6 lg:p-8 text-slate-800">
+<h1 className="text-3xl font-bold">Dasbor Keuangan</h1>
+<p className="text-slate-500 mt-2">Analisis pendapatan per tanggal dan per cabang.</p>
+
+<div className="mt-8 bg-white p-6 rounded-lg border border-slate-200 shadow-md">
+<h2 className="text-xl font-bold mb-4">Grafik Pendapatan Harian</h2>
+{isLoading ? (
+<div className="text-center p-8 text-slate-500">Memuat data...</div>
+) : (
+<ResponsiveContainer width="100%" height={300}>
+<LineChart data={financeData}>
+<CartesianGrid strokeDasharray="3 3" />
+<XAxis dataKey="date" />
+<YAxis tickFormatter={(value) => `Rp${(value / 1000).toLocaleString('id-ID')}rb`} />
+<Tooltip formatter={(value) => [`Rp${value.toLocaleString('id-ID')}`, 'Pendapatan']} />
+<Line type="monotone" dataKey="totalRevenue" stroke="#2563eb" strokeWidth={2} />
+</LineChart>
+</ResponsiveContainer>
+)}
+</div>
+</div>
+);
+};
+const BusinessIntelligencePanel = ({ selectedBranchId }) => {
+const [biData, setBiData] = React.useState({
+specialtyDistribution: [],
+appointmentStatus: []
+});
+const [isLoading, setIsLoading] = React.useState(true);
+
+React.useEffect(() => {
+const fetchBiData = async () => {
+setIsLoading(true);
+const baseAppointmentsQuery = collection(db, "appointments");
+const baseDoctorsQuery = collection(db, "doctors");
+
+let qAppointments;
+let qDoctors;
+
+if (selectedBranchId !== 'all') {
+qAppointments = query(baseAppointmentsQuery, where("branchId", "==", selectedBranchId));
+qDoctors = query(baseDoctorsQuery, where("branchId", "==", selectedBranchId));
+} else {
+qAppointments = baseAppointmentsQuery;
+qDoctors = baseDoctorsQuery;
+}
+
+const [appointmentsSnapshot, doctorsSnapshot] = await Promise.all([
+getDocs(qAppointments),
+getDocs(qDoctors)
+]);
+
+// Distribusi Spesialisasi Dokter
+const specialtyCounts = doctorsSnapshot.docs.reduce((acc, doc) => {
+const specialty = doc.data().specialty;
+acc[specialty] = (acc[specialty] || 0) + 1;
+return acc;
+}, {});
+const specialtyDistribution = Object.keys(specialtyCounts).map(key => ({ name: key, value: specialtyCounts[key] }));
+
+// Status Janji Temu
+const statusCounts = appointmentsSnapshot.docs.reduce((acc, doc) => {
+const status = doc.data().status;
+acc[status] = (acc[status] || 0) + 1;
+return acc;
+}, {});
+const appointmentStatus = Object.keys(statusCounts).map(key => ({ name: key, value: statusCounts[key] }));
+
+setBiData({ specialtyDistribution, appointmentStatus });
+setIsLoading(false);
+};
+fetchBiData();
+}, [selectedBranchId]);
+
+const PIE_COLORS = ['#3B82F6', '#10B981', '#F59E0B', '#EF4444', '#6366F1', '#EC4899', '#A855F7', '#F97316'];
+
+return (
+<div className="p-4 sm:p-6 lg:p-8 text-slate-800">
+<h1 className="text-3xl font-bold">Business Intelligence</h1>
+<p className="text-slate-500 mt-2">Analisis data bisnis untuk pengambilan keputusan yang lebih baik.</p>
+
+<div className="grid md:grid-cols-2 gap-6 mt-8">
+<div className="bg-white p-6 rounded-lg border border-slate-200 shadow-md">
+<h2 className="text-xl font-bold mb-4">Distribusi Spesialisasi Dokter</h2>
+{isLoading ? (
+<div className="text-center p-8 text-slate-500">Memuat data...</div>
+) : (
+<ResponsiveContainer width="100%" height={300}>
+<PieChart>
+<Pie
+data={biData.specialtyDistribution}
+dataKey="value"
+nameKey="name"
+cx="50%"
+cy="50%"
+outerRadius={100}
+fill="#8884d8"
+label
+>
+{biData.specialtyDistribution.map((entry, index) => (
+<Cell key={`cell-${index}`} fill={PIE_COLORS[index % PIE_COLORS.length]} />
+))}
+</Pie>
+<Tooltip />
+<Legend />
+</PieChart>
+</ResponsiveContainer>
+)}
+</div>
+
+<div className="bg-white p-6 rounded-lg border border-slate-200 shadow-md">
+<h2 className="text-xl font-bold mb-4">Status Janji Temu</h2>
+{isLoading ? (
+<div className="text-center p-8 text-slate-500">Memuat data...</div>
+) : (
+<ResponsiveContainer width="100%" height={300}>
+<BarChart data={biData.appointmentStatus}>
+<CartesianGrid strokeDasharray="3 3" />
+<XAxis dataKey="name" />
+<YAxis />
+<Tooltip />
+<Bar dataKey="value" fill="#3B82F6" />
+</BarChart>
+</ResponsiveContainer>
+)}
+</div>
+</div>
+</div>
+);
+};
+const AdminBranchManagementPanel = ({ showToast, userData }) => {
+const [branches, setBranches] = React.useState([]);
+const [isLoading, setIsLoading] = React.useState(true);
+const [isModalOpen, setIsModalOpen] = React.useState(false);
+const [editingBranch, setEditingBranch] = React.useState(null);
+const [isConfirmModalOpen, setIsConfirmModalOpen] = React.useState(false);
+const [branchToDelete, setBranchToDelete] = React.useState(null);
+
+React.useEffect(() => {
+const q = collection(db, "branches");
+const unsubscribe = onSnapshot(q, (querySnapshot) => {
+let branchesData = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+branchesData.sort((a,b) => a.name.localeCompare(b.name)); // Pengurutan sisi klien
+setBranches(branchesData);
+setIsLoading(false);
+});
+return () => unsubscribe();
+}, []);
+
+const handleAdd = () => { setEditingBranch(null); setIsModalOpen(true); };
+const handleEdit = (branch) => { setEditingBranch(branch); setIsModalOpen(true); };
+const handleDeleteClick = (branch) => {
+setBranchToDelete(branch);
+setIsConfirmModalOpen(true);
+};
+
+const handleDeleteConfirm = async () => {
+if (!branchToDelete) return;
+try {
+// Hapus semua data yang terkait dengan cabang ini
+const batch = writeBatch(db);
+
+const collectionsToDelete = [
+"doctors", "appointments", "encounters", "prescriptions", "inventory", "transactions", "auditLogs"
+];
+
+for (const collectionName of collectionsToDelete) {
+const queryToDelete = query(collection(db, collectionName), where("branchId", "==", branchToDelete.id));
+const snapToDelete = await getDocs(queryToDelete);
+snapToDelete.forEach(doc => batch.delete(doc.ref));
+}
+
+// Perbarui admin cabang agar tidak lagi terikat ke cabang ini
+const adminQuery = query(collection(db, "users"), where("role", "==", "admin"), where("branchId", "==", branchToDelete.id));
+const adminSnap = await getDocs(adminQuery);
+adminSnap.forEach(doc => batch.update(doc.ref, { role: 'patient', branchId: deleteField() }));
+
+// Hapus dokumen cabang itu sendiri
+batch.delete(doc(db, "branches", branchToDelete.id));
+
+await batch.commit();
+
+showToast("Cabang dan semua data terkait berhasil dihapus", "success");
+await addAuditLog('Hapus Cabang', `Menghapus cabang: ${branchToDelete.name}`);
+} catch (error) {
+console.error("Error deleting branch and associated data: ", error);
+showToast("Gagal menghapus cabang.", "error");
+} finally {
+setIsConfirmModalOpen(false);
+setBranchToDelete(null);
+}
+};
+
+// Tampilan panel manajemen cabang
+return (
+<div className="p-4 sm:p-6 lg:p-8 text-slate-800">
+<div className="flex justify-between items-center mb-6">
+<div>
+<h1 className="text-3xl font-bold">Manajemen Cabang</h1>
+<p className="text-slate-500 mt-1">Kelola data dasar cabang, termasuk penanggung jawab.</p>
+</div>
+<button onClick={handleAdd} className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-full font-semibold transition-colors">
+<Building2 size={18}/> Tambah Cabang
+</button>
+</div>
+<div className="bg-white rounded-lg shadow-md border border-slate-200 overflow-x-auto">
+<table className="w-full text-left">
+<thead className="bg-slate-50">
+<tr>
+<th className="p-4 font-semibold">Nama Cabang</th>
+<th className="p-4 font-semibold">Alamat</th>
+<th className="p-4 font-semibold">Penanggung Jawab</th>
+<th className="p-4 font-semibold">Aksi</th>
+</tr>
+</thead>
+<tbody>
+{isLoading ? (
+<tr><td colSpan="4" className="text-center p-8">Memuat data cabang...</td></tr>
+) : branches.length === 0 ? (
+<tr><td colSpan="4" className="text-center p-8">Belum ada cabang terdaftar.</td></tr>
+) : (
+branches.map(branch => (
+<tr key={branch.id} className="border-t border-slate-200 hover:bg-slate-50">
+<td className="p-4 font-semibold">{branch.name}</td>
+<td className="p-4 text-slate-600">{branch.address}</td>
+<td className="p-4 text-slate-600">{branch.adminName || '-'}</td>
+<td className="p-4">
+<div className="flex gap-2">
+<button onClick={() => handleEdit(branch)} className="p-2 text-blue-600 hover:bg-blue-100 rounded-full"><Edit size={16}/></button>
+<button onClick={() => handleDeleteClick(branch)} className="p-2 text-red-600 hover:bg-red-100 rounded-full"><Trash2 size={16}/></button>
+</div>
+</td>
+</tr>
+))
+)}
+</tbody>
+</table>
+</div>
+<BranchFormModal isOpen={isModalOpen} onClose={() => setIsModalOpen(false)} showToast={showToast} branch={editingBranch} />
+<ConfirmationModal
+isOpen={isConfirmModalOpen}
+onClose={() => setIsConfirmModalOpen(false)}
+onConfirm={handleDeleteConfirm}
+message={`Apakah Anda yakin ingin menghapus cabang ${branchToDelete?.name} beserta semua data yang terkait? Tindakan ini tidak dapat diurungkan.`}
+/>
+</div>
+);
+};
+const BranchFormModal = ({ isOpen, onClose, showToast, branch }) => {
+const [formData, setFormData] = React.useState({ id: '', name: '', address: '', phone: '', adminEmail: '' });
+const [isLoading, setIsLoading] = React.useState(false);
+
+React.useEffect(() => {
+if (branch) {
+setFormData({
+id: branch.id,
+name: branch.name || '',
+address: branch.address || '',
+phone: branch.phone || '',
+adminEmail: branch.adminEmail || '',
+});
+} else {
+setFormData({ id: '', name: '', address: '', phone: '', adminEmail: '' });
+}
+}, [branch, isOpen]);
+
+const handleSubmit = async (e) => {
+e.preventDefault();
+setIsLoading(true);
+
+// Validasi ID cabang saat menambahkan baru
+if (!branch && !formData.id) {
+showToast("ID Cabang harus diisi.", "error");
+setIsLoading(false);
+return;
+}
+
+try {
+// Cek apakah admin email ada di koleksi users dan perbarui jika perlu
+const userQuery = query(collection(db, "users"), where("email", "==", formData.adminEmail));
+const userSnap = await getDocs(userQuery);
+
+const batch = writeBatch(db);
+
+if (userSnap.empty) {
+showToast("Email admin tidak ditemukan. Harap pastikan admin sudah mendaftar.", "error");
+setIsLoading(false);
+return;
+}
+
+const adminUserDoc = userSnap.docs[0];
+const adminUserRef = doc(db, "users", adminUserDoc.id);
+batch.update(adminUserRef, { role: 'admin', branchId: formData.id });
+
+const dataToSave = {
+id: formData.id,
+name: formData.name,
+address: formData.address,
+phone: formData.phone,
+adminEmail: formData.adminEmail,
+adminName: adminUserDoc.data().name // Simpan nama admin untuk referensi
+};
+
+if (branch) {
+// Edit branch
+const branchRef = doc(db, "branches", branch.id);
+batch.update(branchRef, dataToSave);
+showToast("Data cabang berhasil diperbarui!", "success");
+await addAuditLog('Update Cabang', `Memperbarui cabang: ${formData.name}`);
+} else {
+// Tambah branch baru
+const branchRef = doc(db, "branches", formData.id);
+batch.set(branchRef, dataToSave);
+showToast("Cabang baru berhasil ditambahkan!", "success");
+await addAuditLog('Tambah Cabang', `Menambahkan cabang baru: ${formData.name}`);
+}
+
+await batch.commit();
+
+onClose();
+} catch (error) {
+console.error("Error saving branch data:", error);
+showToast("Gagal menyimpan data cabang. Pastikan ID unik.", "error");
+} finally {
+setIsLoading(false);
+}
+};
+
+return (
+<Modal isOpen={isOpen} onClose={onClose} title={branch ? "Edit Cabang" : "Tambah Cabang Baru"} size="lg">
+<form onSubmit={handleSubmit} className="space-y-4">
+<div>
+<label className="block text-sm font-medium text-slate-700">ID Cabang (Contoh: 'denpasar')</label>
+<input type="text" value={formData.id} onChange={(e) => setFormData({...formData, id: e.target.value})} className="mt-1 w-full bg-slate-100 border-slate-300 rounded-md py-2 px-4 focus:ring-2 focus:ring-blue-500 focus:outline-none" required disabled={!!branch} />
+</div>
+<div>
+<label className="block text-sm font-medium text-slate-700">Nama Cabang</label>
+<input type="text" value={formData.name} onChange={(e) => setFormData({...formData, name: e.target.value})} className="mt-1 w-full bg-slate-100 border-slate-300 rounded-md py-2 px-4 focus:ring-2 focus:ring-blue-500 focus:outline-none" required />
+</div>
+<div>
+<label className="block text-sm font-medium text-slate-700">Alamat</label>
+<textarea value={formData.address} onChange={(e) => setFormData({...formData, address: e.target.value})} rows="2" className="mt-1 w-full bg-slate-100 border-slate-300 rounded-md py-2 px-4 focus:ring-2 focus:ring-blue-500 focus:outline-none" required></textarea>
+</div>
+<div>
+<label className="block text-sm font-medium text-slate-700">Nomor Telepon</label>
+<input type="tel" value={formData.phone} onChange={(e) => setFormData({...formData, phone: e.target.value})} className="mt-1 w-full bg-slate-100 border-slate-300 rounded-md py-2 px-4 focus:ring-2 focus:ring-blue-500 focus:outline-none" />
+</div>
+<div>
+<label className="block text-sm font-medium text-slate-700">Email Admin Penanggung Jawab</label>
+<input type="email" value={formData.adminEmail} onChange={(e) => setFormData({...formData, adminEmail: e.target.value})} className="mt-1 w-full bg-slate-100 border-slate-300 rounded-md py-2 px-4 focus:ring-2 focus:ring-blue-500 focus:outline-none" required />
+</div>
+<div className="flex justify-end gap-3 pt-4">
+<button type="button" onClick={onClose} className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-md font-semibold">Batal</button>
+<button type="submit" disabled={isLoading} className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-md font-semibold flex items-center gap-2 disabled:bg-blue-400">
+{isLoading ? <><Loader2 size={18} className="animate-spin"/> Menyimpan...</> : <><Save size={18}/> Simpan</>}
+</button>
+</div>
+</form>
+</Modal>
+);
+};
+// --- [DIREFAKTOR] PENGATURAN DAN KONFIGURASI SIDEBAR BERDASARKAN HAK AKSES ---
+
+const allNavItems = {
+// Menu Pasien
+patient_dashboard: { view: 'patient-dashboard', label: 'Dasbor', icon: <Home /> },
+appointment_form: { view: 'appointment-form', label: 'Buat Janji Temu', icon: <PlusCircle /> },
+medical_history: { view: 'medical-history', label: 'Riwayat Medis', icon: <ClipboardList /> },
+patient_lifestyle: { view: 'patient-lifestyle', label: 'Program Lifestyle', icon: <HeartPulse /> },
+patient_hbot: { view: 'patient-hbot', label: 'Riwayat Terapi HBOT', icon: <LifeBuoy /> },
+
+// Menu Dokter
+doctor_dashboard: { view: 'doctor-dashboard', label: 'Dasbor Dokter', icon: <Home /> },
+
+// Menu Admin & Staf
+super_admin_dashboard: { view: 'super-admin-dashboard', label: 'Dasbor Admin Pusat', icon: <Home /> },
+admin_dashboard: { view: 'admin-dashboard', label: 'Dasbor Admin', icon: <Home /> },
+finance: { view: 'admin-finance', label: 'Dashboard Keuangan', icon: <BarChartIcon /> },
+bi: { view: 'admin-bi', label: 'Business Intelligence', icon: <TrendingUp /> },
+doctors: { view: 'admin-doctors', label: 'Manajemen Dokter', icon: <Stethoscope /> },
+patients: { view: 'admin-patients', label: 'Manajemen Pasien', icon: <Users /> },
+appointments: { view: 'admin-appointments', label: 'Janji Temu', icon: <Calendar /> },
+emr: { view: 'admin-emr', label: 'Rekam Medis (EMR)', icon: <ClipboardList /> },
+lifestyle_coaching: { view: 'admin-lifestyle-coaching', label: 'Pendampingan Lifestyle', icon: <HeartPulse /> },
+hbot: { view: 'admin-hbot', label: 'Terapi HBOT', icon: <LifeBuoy /> },
+prescriptions: { view: 'admin-prescriptions', label: 'Manajemen Resep', icon: <Pill /> },
+inventory: { view: 'admin-inventory', label: 'Inventaris & Farmasi', icon: <Box /> },
+services: { view: 'admin-services', label: 'Layanan & Tarif', icon: <DollarSign /> },
+cashier: { view: 'admin-cashier', label: 'Kasir & Penagihan', icon: <List /> },
+audit: { view: 'admin-audit', label: 'Jejak Audit', icon: <ShieldCheck /> },
+
+// Menu Khusus Super Admin
+branches: { view: 'admin-branches-management', label: 'Manajemen Cabang', icon: <Building2 /> },
+users: { view: 'admin-users-management', label: 'Manajemen Pengguna', icon: <Users2 /> },
+branding: { view: 'admin-branding', label: 'Tampilan & Branding', icon: <ImageIconLucide /> },
+
+// Menu Umum
+profile: { view: 'user-profile', label: 'Profil Saya', icon: <User /> },
+};
+
+const roleMenus = {
+super_admin: ['super_admin_dashboard', 'finance', 'bi', 'doctors', 'patients', 'appointments', 'emr', 'lifestyle_coaching', 'hbot', 'prescriptions', 'inventory', 'cashier', 'audit', 'branches', 'users', 'branding', 'profile'],
+admin: ['admin_dashboard', 'finance', 'doctors', 'patients', 'appointments', 'emr', 'lifestyle_coaching', 'hbot', 'prescriptions', 'inventory', 'cashier', 'audit', 'profile'],
+pharmacist: ['prescriptions', 'inventory', 'profile'],
+doctor: ['doctor_dashboard', 'emr', 'profile'],
+central_doctor: ['emr', 'patients', 'profile'],
+branch_manager: ['admin_dashboard', 'finance', 'bi', 'audit', 'profile'],
+central_management: ['super_admin_dashboard', 'finance', 'bi', 'audit', 'profile'],
+patient: ['patient_dashboard', 'appointment_form', 'medical_history', 'patient_hbot', 'patient_lifestyle', 'profile']
+};
+
+
+const Sidebar = ({ activeView, setView, handleLogout, userData, isSidebarOpen, setIsSidebarOpen, logoUrl, siteContent }) => {
+const NavItem = ({ view, label, icon }) => (
+<a href="#" onClick={(e) => { e.preventDefault(); setView(view); setIsSidebarOpen(false); }}
+className={`flex items-center gap-3 p-3 rounded-md transition-colors text-sm font-medium ${activeView === view ? 'bg-blue-100 text-blue-700' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'}`}>
+{icon} {label}
+</a>
+);
+
+let userRoleType = userData?.role;
+if (userData?.role === 'admin' && !userData?.branchId) {
+userRoleType = 'super_admin';
+}
+
+const allowedMenuKeys = roleMenus[userRoleType] || [];
+
+return (
+<aside className={`bg-white text-slate-800 flex flex-col p-4 transition-transform duration-300 fixed lg:relative lg:translate-x-0 h-full z-50 border-r border-slate-200 ${isSidebarOpen ? 'translate-x-0 w-64 shadow-2xl' : '-translate-x-full w-64'}`}>
+<div className="flex items-center justify-between gap-2 mb-8">
+<Logo logoUrl={logoUrl} title1={siteContent?.logoTitle1} title2={siteContent?.logoTitle2}/>
+<button onClick={() => setIsSidebarOpen(false)} className="lg:hidden text-slate-400 hover:text-slate-800">
+<X />
+</button>
+</div>
+<nav className="flex flex-col gap-1 flex-grow overflow-y-auto">
+{allowedMenuKeys.map(key => {
+const item = allNavItems[key];
+if (!item) return null;
+return <NavItem key={item.view} view={item.view} label={item.label} icon={item.icon} />;
+})}
+</nav>
+<div className="mt-auto">
+<div className="p-3 border-t border-slate-200 mt-4">
+<div className="flex items-center gap-3">
+<img src={userData?.photoURL || `https://placehold.co/40x40/00a499/FFFFFF?text=${userData?.name?.charAt(0)}`} alt="User Avatar" className="w-10 h-10 rounded-full object-cover"/>
+<div>
+<p className="font-semibold text-sm text-slate-700">{userData?.name}</p>
+<p className="text-xs text-slate-500 capitalize">{userRoleType.replace('_', ' ')}{userData?.branchId ? ` (${userData.branchId})` : ''}</p>
+</div>
+</div>
+</div>
+<NavItem view="landing" label="Kembali ke Beranda" icon={<ArrowLeft />} />
+<a href="#" onClick={handleLogout} className="flex items-center gap-3 p-3 rounded-md text-red-600 hover:bg-red-50 hover:text-red-700 mt-2 transition-colors text-sm font-medium">
+<LogOut /> Logout
+</a>
+</div>
+</aside>
+);
+}
+
+// --- KOMPONEN APLIKASI UTAMA ---
+export default function App() {
+const [user, setUser] = React.useState(null);
+const [userData, setUserData] = React.useState(null);
+const [isLoading, setIsLoading] = React.useState(true);
+const [view, setView] = React.useState('loading');
+const [isModalOpen, setIsModalOpen] = React.useState(false);
+const [modalMode, setModalMode] = React.useState('login');
+const [toast, setToast] = React.useState({ message: '', type: '', show: false });
+const [isSidebarOpen, setIsSidebarOpen] = React.useState(false);
+const [siteContent, setSiteContent] = React.useState({
+logoUrl: '',
+heroImageUrl: '',
+logoTitle1: 'SIBIOMASI',
+logoTitle2: 'KLINIK SEHAT',
+heroTitle: 'Pelayanan kesehatan secara alami terpercaya di Bali.',
+});
+const [selectedBranchId, setSelectedBranchId] = React.useState('all');
+const [dateRange, setDateRange] = React.useState({
+startDate: new Date(new Date().getFullYear(), new Date().getMonth(), 1), // Awal bulan ini
+endDate: new Date(), // Hari ini
+});
+
+React.useEffect(() => {
+const runSeeder = async () => {
+await seedInitialData();
+// Setelah seeding selesai, mulai mendengarkan perubahan otentikasi
+const unsubAuth = onAuthStateChanged(auth, async (currentUser) => {
+if (currentUser) {
+// Periksa dan perbarui data pengguna
+const docRef = doc(db, "users", currentUser.uid);
+const docSnap = await getDoc(docRef);
+let newUserData = null;
+if (docSnap.exists()) {
+newUserData = docSnap.data();
+} else {
+// Ini adalah kasus jarang terjadi jika pendaftaran berhasil
+newUserData = { uid: currentUser.uid, role: 'patient', name: currentUser.displayName || 'Pasien Baru', createdAt: Timestamp.now() };
+await setDoc(docRef, newUserData);
+}
+setUser(currentUser);
+setUserData(newUserData);
+
+// Arahkan ke dashboard yang benar
+const userRole = newUserData.role ? newUserData.role.trim().toLowerCase() : 'patient';
+let initialView;
+if (userRole === 'admin' && !newUserData.branchId) {
+initialView = 'super-admin-dashboard';
+setSelectedBranchId('all');
+} else if (userRole === 'admin' || userRole === 'branch_manager') {
+initialView = 'admin-dashboard';
+setSelectedBranchId(newUserData.branchId);
+} else if (userRole === 'doctor' || userRole === 'central_doctor') {
+initialView = 'doctor-dashboard';
+} else if (userRole === 'pharmacist') {
+initialView = 'admin-prescriptions';
+} else {
+initialView = 'patient-dashboard';
+}
+setView(initialView);
+} else {
+setUser(null);
+setUserData(null);
+setView('landing');
+}
+setIsLoading(false);
+});
+
+return () => unsubAuth();
+};
+
+runSeeder();
+}, []);
+
+React.useEffect(() => {
+const unsubSettings = onSnapshot(doc(db, "settings", "siteContent"), (doc) => {
+if (doc.exists()) {
+setSiteContent(prev => ({ ...prev, ...doc.data() }));
+}
+});
+return () => unsubSettings();
+}, []);
+
+
+const showToast = (message, type) => {
+setToast({ message, type, show: true });
+setTimeout(() => setToast({ ...toast, show: false }), 4000);
+};
+
+const handleLogout = async () => {
+await signOut(auth);
+setView('landing');
+showToast("Anda telah logout.", "info");
+};
+
+const openModal = (mode) => {
+setModalMode(mode);
+setIsModalOpen(true);
+};
+
+const renderView = () => {
+const isSuperAdmin = userData?.role === 'admin' && !userData.branchId;
+const isAdmin = userData?.role === 'admin';
+const isStaff = user && userData && userData.role !== 'patient';
+
+const protectedRoute = (Component, props = {}) => user ? <Component user={user} userData={userData} setView={setView} showToast={showToast} setUserData={setUserData} {...props} /> : <LandingPage setView={setView} openModal={openModal} siteContent={siteContent} />;
+const staffRoute = (Component, props = {}) => isStaff ? <Component showToast={showToast} userData={userData} siteContent={siteContent} setSiteContent={setSiteContent} selectedBranchId={selectedBranchId} dateRange={dateRange} {...props} /> : protectedRoute(PatientDashboard);
+
+switch (view) {
+case 'loading': return <div className="min-h-screen flex items-center justify-center bg-slate-50"><Sun size={48} className="text-teal-500 animate-spin-slow"/></div>;
+case 'landing': return <LandingPage setView={setView} openModal={openModal} siteContent={siteContent} />;
+case 'doctors-list': return <DoctorsListPage setView={setView} />;
+case 'services': return <ServicesPage />;
+case 'branches': return <BranchesPage />;
+case 'contact': return <ContactPage />;
+
+case 'patient-dashboard': return protectedRoute(PatientDashboard);
+case 'appointment-form': return protectedRoute(AppointmentForm);
+case 'medical-history': return protectedRoute(MedicalHistory);
+case 'patient-hbot': return protectedRoute(PatientHbotHistoryPanel);
+case 'patient-lifestyle': return protectedRoute(PatientLifestylePanel);
+case 'user-profile': return protectedRoute(UserProfile);
+
+case 'doctor-dashboard': return protectedRoute(DoctorDashboard);
+
+case 'super-admin-dashboard': return isSuperAdmin ? staffRoute(SuperAdminDashboard) : staffRoute(AdminDashboard);
+case 'admin-dashboard': return isAdmin ? staffRoute(AdminDashboard) : protectedRoute(PatientDashboard);
+case 'admin-finance': return staffRoute(FinancePanel);
+case 'admin-bi': return staffRoute(BusinessIntelligencePanel);
+case 'admin-doctors': return staffRoute(AdminDoctorsPanel);
+case 'admin-patients': return staffRoute(AdminPatientsPanel);
+case 'admin-appointments': return staffRoute(AdminAppointmentsPanel);
+case 'admin-emr': return staffRoute(EMRPanel);
+case 'admin-lifestyle-coaching': return staffRoute(AdminLifestylePanel);
+case 'admin-hbot': return staffRoute(AdminHbotPanel);
+case 'admin-prescriptions': return staffRoute(AdminPrescriptionsPanel);
+case 'admin-inventory': return staffRoute(InventoryPanel);
+case 'admin-services': return staffRoute(ServiceManagementPanel);
+case 'admin-cashier': return staffRoute(CashierPanel);
+case 'admin-audit': return staffRoute(AuditTrailPanel);
+
+case 'admin-branding': return isSuperAdmin ? staffRoute(AdminBrandingPanel) : staffRoute(AdminDashboard);
+case 'admin-branches-management': return isSuperAdmin ? staffRoute(AdminBranchManagementPanel) : staffRoute(AdminDashboard);
+case 'admin-users-management': return isSuperAdmin ? staffRoute(AdminUserManagementPanel) : staffRoute(AdminDashboard);
+
+default: return <LandingPage setView={setView} openModal={openModal} siteContent={siteContent} />;
+}
+};
+
+if (isLoading || view === 'loading') {
+return <div className="min-h-screen flex items-center justify-center bg-slate-50"><Sun size={48} className="text-teal-500 animate-spin-slow"/></div>;
+}
+
+const isDashboardView = user && view !== 'landing' && view !== 'doctors-list' && view !== 'services' && view !== 'branches' && view !== 'contact';
+
+// Tampilkan Filter Cabang dan Tanggal hanya untuk peran dan tampilan tertentu
+const showBranchFilter = (userData?.role === 'admin' && !userData.branchId) &&
+(view !== 'admin-branches-management' && view !== 'admin-users-management' && view !== 'admin-branding');
+
+const showDateFilter = (userData?.role === 'admin' || userData?.role === 'branch_manager' || userData?.role === 'central_management') &&
+(view === 'admin-finance' || view === 'admin-bi' || view === 'admin-appointments');
+
+return (
+<div className="bg-slate-50 min-h-screen font-sans flex flex-col">
+<Toast message={toast.message} type={toast.type} show={toast.show} />
+<Modal isOpen={isModalOpen} onClose={() => setIsModalOpen(false)} title="Portal Klinik Sehat">
+<AuthModal mode={modalMode} setMode={setModalMode} onClose={() => setIsModalOpen(false)} showToast={showToast} />
+</Modal>
+
+<div className="flex-grow">
+{isDashboardView ? (
+<div className="flex min-h-screen relative lg:static">
+{isSidebarOpen && (
+<div
+className="fixed inset-0 bg-black bg-opacity-40 z-40 lg:hidden transition-opacity duration-300"
+onClick={() => setIsSidebarOpen(false)}
+></div>
+)}
+<Sidebar
+activeView={view} setView={setView} handleLogout={handleLogout}
+userData={userData}
+isSidebarOpen={isSidebarOpen} setIsSidebarOpen={setIsSidebarOpen}
+logoUrl={siteContent.logoUrl}
+siteContent={siteContent}
+/>
+<main className="flex-1 bg-slate-50 w-full overflow-y-auto">
+<div className="lg:hidden p-4 bg-white border-b border-slate-200 flex items-center gap-4 sticky top-0 z-30">
+<button onClick={() => setIsSidebarOpen(true)} className="text-slate-800">
+<MenuIcon size={24} />
+</button>
+<h2 className="text-lg font-semibold capitalize text-slate-800">{allNavItems[view.replace(/-/g, '_')]?.label || 'Dasbor'}</h2>
+</div>
+<div className="p-4 sm:p-6 lg:p-8">
+{showBranchFilter && (
+<BranchFilter selectedBranchId={selectedBranchId} setSelectedBranchId={setSelectedBranchId} />
+)}
+{showDateFilter && (
+<DateRangeFilter dateRange={dateRange} setDateRange={setDateRange} />
+)}
+{renderView()}
+</div>
+</main>
+</div>
+) : (
+<>
+<Header setView={setView} openModal={openModal} user={user} userData={userData} activeView={view} logoUrl={siteContent.logoUrl} siteContent={siteContent} />
+{renderView()}
+</>
+)}
+</div>
+{!isDashboardView && <Footer />}
+</div>
+);
+}
